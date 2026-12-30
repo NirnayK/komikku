@@ -21,6 +21,12 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
      * Returns an input stream for reading the contents of the specified zip file entry.
      */
     fun getInputStream(entryName: String): InputStream? {
+        // KMK -->
+        val isFile = reader.useEntries { entries ->
+            entries.any { it.name == entryName && it.isFile }
+        }
+        if (!isFile) return null
+        // KMK <--
         return reader.getInputStream(entryName)
     }
 

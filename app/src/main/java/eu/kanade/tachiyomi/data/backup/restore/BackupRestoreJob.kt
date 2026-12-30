@@ -67,6 +67,9 @@ class BackupRestoreJob(private val context: Context, workerParams: WorkerParamet
         } finally {
             context.cancelNotification(Notifications.ID_RESTORE_PROGRESS)
             // KMK -->
+            if (isSync) {
+                java.io.File(context.cacheDir, "tachiyomi_sync_data.proto.gz").delete()
+            }
             backupRestoreStatus.stop()
             // KMK <--
         }

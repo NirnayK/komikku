@@ -138,6 +138,59 @@ class LibraryExporterTest {
         csv.readText() shouldBe "new export"
     }
 
+    // KMK -->
+    @Test
+    fun `csv export neutralizes formula injection prefixes`() {
+        val manga = tachiyomi.domain.manga.model.Manga.create().copy(
+            ogTitle = "=SUM(A1:A2)",
+            ogAuthor = "+cmd|' /C calc'!A0",
+            ogArtist = "@HYPERLINK(\"http://example.com\")",
+        )
+        val options = LibraryExporter.ExportOptions(
+            includeTitle = true,
+            includeAuthor = true,
+            includeArtist = true,
+        )
+
+        LibraryExporter.generateCsvData(listOf(manga), options) shouldBe
+            "'=SUM(A1:A2),'+cmd|' /C calc'!A0,\"'@HYPERLINK(\"\"http://example.com\"\")\""
+    }
+
+    @Test
+    fun `csv export neutralizes leading dash, tab, and carriage return prefixes`() {
+        val manga = tachiyomi.domain.manga.model.Manga.create().copy(
+            ogTitle = "-1+1",
+            ogAuthor = "\t=1+1",
+            ogArtist = "\r=1+1",
+        )
+        val options = LibraryExporter.ExportOptions(
+            includeTitle = true,
+            includeAuthor = true,
+            includeArtist = true,
+        )
+
+        LibraryExporter.generateCsvData(listOf(manga), options) shouldBe
+            "'-1+1,'\t=1+1,\"'\r=1+1\""
+    }
+
+    @Test
+    fun `csv export leaves normal titles untouched`() {
+        val manga = tachiyomi.domain.manga.model.Manga.create().copy(
+            ogTitle = "One Piece",
+            ogAuthor = "Oda, Eiichiro",
+            ogArtist = "",
+        )
+        val options = LibraryExporter.ExportOptions(
+            includeTitle = true,
+            includeAuthor = true,
+            includeArtist = true,
+        )
+
+        LibraryExporter.generateCsvData(listOf(manga), options) shouldBe
+            "One Piece,\"Oda, Eiichiro\","
+    }
+    // KMK <--
+
     /** Writes a part of the content, then fails. */
     private fun fullStorage(): OutputStream = object : FilterOutputStream(csv.outputStream()) {
         override fun write(b: ByteArray) {

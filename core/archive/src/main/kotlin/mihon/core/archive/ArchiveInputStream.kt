@@ -26,7 +26,14 @@ class ArchiveInputStream(
         try {
             // SY -->
             if (encrypted) {
-                Archive.readAddPassphrase(archive, CbzCrypto.getDecryptedPasswordCbz())
+                // KMK -->
+                val passphrase = CbzCrypto.getDecryptedPasswordCbz()
+                try {
+                    Archive.readAddPassphrase(archive, passphrase)
+                } finally {
+                    passphrase.fill(0)
+                }
+                // KMK <--
             }
             // SY <--
             Archive.setCharset(archive, Charsets.UTF_8.name().toByteArray())

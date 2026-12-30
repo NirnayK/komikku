@@ -35,7 +35,14 @@ class BackupDecoder(
                     throw IOException(context.stringResource(MR.strings.invalid_backup_file_json))
                 }
                 else -> source
-            }.use { it.readByteArray() }
+            }.use {
+                // KMK -->
+                if (it.request(MAX_BACKUP_BYTES + 1)) {
+                    throw IOException("Backup file exceeds maximum supported size")
+                }
+                it.readByteArray()
+                // KMK <--
+            }
 
             try {
                 parser.decodeFromByteArray(Backup.serializer(), backupString)
@@ -49,5 +56,8 @@ class BackupDecoder(
         private const val MAGIC_JSON_SIGNATURE1 = 0x7b7d // `{}`
         private const val MAGIC_JSON_SIGNATURE2 = 0x7b22 // `{"`
         private const val MAGIC_JSON_SIGNATURE3 = 0x7b0a // `{\n`
+        // KMK -->
+        private const val MAX_BACKUP_BYTES = 128L * 1024 * 1024 // 128 MiB
+        // KMK <--
     }
 }

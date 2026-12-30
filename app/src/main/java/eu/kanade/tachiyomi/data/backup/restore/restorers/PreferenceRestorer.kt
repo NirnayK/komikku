@@ -18,7 +18,9 @@ import eu.kanade.tachiyomi.data.updater.AppUpdateJob
 import eu.kanade.tachiyomi.source.sourcePreferences
 import exh.EXHMigrations
 import exh.log.xLogE
+import exh.log.xLogW
 import tachiyomi.core.common.preference.AndroidPreferenceStore
+import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.plusAssign
 import tachiyomi.domain.category.interactor.GetCategories
@@ -36,6 +38,9 @@ class PreferenceRestorer(
     suspend fun restoreApp(
         preferences: List<BackupPreference>,
         backupCategories: List<BackupCategory>?,
+        // KMK -->
+        allowPrivatePreferences: Boolean = true,
+        // KMK <--
     ) {
         restorePreferences(
             // KMK -->
@@ -43,6 +48,9 @@ class PreferenceRestorer(
             // KMK <--
             preferenceStore,
             backupCategories,
+            // KMK -->
+            allowPrivatePreferences,
+            // KMK <--
         )
 
         LibraryUpdateJob.setupTask(context)
@@ -52,10 +60,27 @@ class PreferenceRestorer(
         // KMK <--
     }
 
-    suspend fun restoreSource(preferences: List<BackupSourcePreferences>) {
+    suspend fun restoreSource(
+        preferences: List<BackupSourcePreferences>,
+        // KMK -->
+        allowPrivatePreferences: Boolean = true,
+        // KMK <--
+    ) {
         preferences.forEach {
+            // KMK -->
+            if (!SOURCE_KEY_REGEX.matches(it.sourceKey)) {
+                xLogW("Skipping restore for invalid source preference key: <${it.sourceKey}>")
+                return@forEach
+            }
+            // KMK <--
             val sourcePrefs = AndroidPreferenceStore(context, sourcePreferences(it.sourceKey))
-            restorePreferences(it.prefs, sourcePrefs)
+            restorePreferences(
+                it.prefs,
+                sourcePrefs,
+                // KMK -->
+                allowPrivatePreferences = allowPrivatePreferences,
+                // KMK <--
+            )
         }
     }
 
@@ -63,12 +88,21 @@ class PreferenceRestorer(
         toRestore: List<BackupPreference>,
         preferenceStore: PreferenceStore,
         backupCategories: List<BackupCategory>? = null,
+        // KMK -->
+        allowPrivatePreferences: Boolean = true,
+        // KMK <--
     ) {
         val allCategories = if (backupCategories != null) getCategories.await() else emptyList()
         val categoriesByName = allCategories.associateBy { it.name }
         val backupCategoriesById = backupCategories?.associateBy { it.id.toString() }.orEmpty()
         val prefs = preferenceStore.getAll()
         toRestore.forEach { (key, value) ->
+            // KMK -->
+            if (isBlockedKey(key, allowPrivatePreferences)) {
+                xLogW("Skipping blocked preference key on restore: <$key>")
+                return@forEach
+            }
+            // KMK <--
             try {
                 when (value) {
                     is IntPreferenceValue -> {
@@ -169,4 +203,33 @@ class PreferenceRestorer(
         val valueToSet = EXHMigrations.migrateSourceIds(value)
         preferenceStore.getStringSet(key).set(valueToSet)
     }
+
+    // KMK -->
+    companion object {
+        private val SOURCE_KEY_REGEX = Regex("^source_\\d+$")
+
+        private val BLOCKED_KEYS = setOf(
+            "use_biometric_lock",
+            "lock_app_after",
+            "secure_screen_v2",
+            "hide_notification_content",
+            "biometric_time_ranges",
+            "biometric_days",
+            "authenticator_time_ranges",
+            "authenticator_days",
+            "connection_sync_client_host",
+            "connection_webdav_url",
+            "connection_sync_client_api_key",
+            "connection_webdav_username",
+            "connection_webdav_password",
+        )
+
+        internal fun isBlockedKey(key: String, allowPrivatePreferences: Boolean): Boolean {
+            if (Preference.isAppState(key)) return true
+            if (key in BLOCKED_KEYS) return true
+            if (!allowPrivatePreferences && Preference.isPrivate(key)) return true
+            return false
+        }
+    }
+    // KMK <--
 }

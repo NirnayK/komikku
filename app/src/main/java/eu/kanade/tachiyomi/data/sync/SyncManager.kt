@@ -14,6 +14,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.restore.BackupRestoreJob
 import eu.kanade.tachiyomi.data.backup.restore.RestoreOptions
 import eu.kanade.tachiyomi.data.backup.restore.restorers.MangaRestorer
+import eu.kanade.tachiyomi.data.backup.restore.restorers.PreferenceRestorer
 import eu.kanade.tachiyomi.data.sync.service.GoogleDriveSyncService
 import eu.kanade.tachiyomi.data.sync.service.SyncData
 import eu.kanade.tachiyomi.data.sync.service.SyncYomiSyncService
@@ -22,7 +23,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
 import logcat.logcat
-import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.data.Chapters
 import tachiyomi.data.DatabaseHandler
@@ -203,9 +203,9 @@ class SyncManager(
             backupSources = remoteBackup.backupSources,
             // KMK -->
             // The remote device may sync private settings even when this one doesn't
-            backupPreferences = remoteBackup.backupPreferences.withoutPrivate(syncOptions),
+            backupPreferences = remoteBackup.backupPreferences.filterForSyncRestore(syncOptions),
             backupSourcePreferences = remoteBackup.backupSourcePreferences.map {
-                it.copy(prefs = it.prefs.withoutPrivate(syncOptions))
+                it.copy(prefs = it.prefs.filterForSyncRestore(syncOptions))
             },
             // KMK <--
             backupExtensionStores = remoteBackup.backupExtensionStores,
@@ -242,6 +242,7 @@ class SyncManager(
                     extensionStores = syncOptions.extensionStores,
                     sourceSettings = syncOptions.sourceSettings,
                     savedSearchesFeeds = syncOptions.savedSearchesFeeds,
+                    privateSettings = syncOptions.privateSettings,
                     // KMK <--
                 ),
             )
@@ -254,9 +255,12 @@ class SyncManager(
     }
 
     // KMK -->
-    private fun List<BackupPreference>.withoutPrivate(syncOptions: SyncSettings): List<BackupPreference> {
-        return if (syncOptions.privateSettings) this else filterNot { Preference.isPrivate(it.key) }
+    private fun List<BackupPreference>.filterForSyncRestore(syncOptions: SyncSettings): List<BackupPreference> {
+        return filterNot {
+            PreferenceRestorer.isBlockedKey(it.key, allowPrivatePreferences = syncOptions.privateSettings)
+        }
     }
+    // KMK <--
 
     /**
      * Drops the parts of a remote entry that this device doesn't sync, so restoring it

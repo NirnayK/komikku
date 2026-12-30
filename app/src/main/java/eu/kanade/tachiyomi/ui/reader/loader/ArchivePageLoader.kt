@@ -26,9 +26,11 @@ internal class ArchivePageLoader(private val reader: ArchiveReader) : PageLoader
     private val mutex = Mutex()
     private val context: Application by injectLazy()
     private val readerPreferences: ReaderPreferences by injectLazy()
-    private val tmpDir = File(context.externalCacheDir, "reader_${reader.archiveHashCode}").also {
+    // KMK -->
+    private val tmpDir = File(context.cacheDir, "reader_${reader.archiveHashCode}").also {
         it.deleteRecursively()
     }
+    // KMK <--
 
     init {
         reader.wrongPassword?.let { wrongPassword ->
@@ -38,19 +40,36 @@ internal class ArchivePageLoader(private val reader: ArchiveReader) : PageLoader
         }
         if (readerPreferences.archiveReaderMode.get() == ReaderPreferences.ArchiveReaderMode.CACHE_TO_DISK) {
             tmpDir.mkdirs()
+            // KMK -->
+            var totalWritten = 0L
+            // KMK <--
             reader.useEntries { entries ->
                 entries
                     .filter { it.isFile && ImageUtil.isImage(it.name) { reader.getInputStream(it.name)!! } }
                     .sortedWith { f1, f2 -> f1.name.compareToCaseInsensitiveNaturalOrder(f2.name) }
                     .forEach { entry ->
-                        File(tmpDir, entry.name.substringAfterLast("/"))
-                            .also { it.createNewFile() }
+                        // KMK -->
+                        val outFile = File(tmpDir, entry.name.substringAfterLast("/"))
+                        outFile.also { it.createNewFile() }
                             .outputStream()
                             .use { output ->
                                 reader.getInputStream(entry.name)?.use { input ->
-                                    input.copyTo(output)
+                                    val buffer = ByteArray(8192)
+                                    var entryWritten = 0L
+                                    while (true) {
+                                        val read = input.read(buffer)
+                                        if (read == -1) break
+                                        entryWritten += read
+                                        totalWritten += read
+                                        if (entryWritten > MAX_ENTRY_BYTES || totalWritten > MAX_TOTAL_BYTES) {
+                                            outFile.delete()
+                                            throw IllegalStateException("Archive exceeds maximum extraction size")
+                                        }
+                                        output.write(buffer, 0, read)
+                                    }
                                 }
                             }
+                        // KMK <--
                     }
             }
         }
@@ -76,7 +95,9 @@ internal class ArchivePageLoader(private val reader: ArchiveReader) : PageLoader
                             CoroutineScope(Dispatchers.IO).async {
                                 mutex.withLock {
                                     reader.getInputStream(entry.name)!!.buffered().use { stream ->
-                                        stream.readBytes()
+                                        // KMK -->
+                                        readBytesBounded(stream, MAX_ENTRY_BYTES)
+                                        // KMK <--
                                     }
                                 }
                             }
@@ -107,4 +128,27 @@ internal class ArchivePageLoader(private val reader: ArchiveReader) : PageLoader
         tmpDir.deleteRecursively()
         // SY <--
     }
+
+    // KMK -->
+    private fun readBytesBounded(input: java.io.InputStream, maxBytes: Long): ByteArray {
+        val output = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read == -1) break
+            total += read
+            if (total > maxBytes) {
+                throw IllegalStateException("Archive entry exceeds maximum size")
+            }
+            output.write(buffer, 0, read)
+        }
+        return output.toByteArray()
+    }
+
+    companion object {
+        private const val MAX_ENTRY_BYTES = 64L * 1024 * 1024 // 64 MiB per page
+        private const val MAX_TOTAL_BYTES = 1024L * 1024 * 1024 // 1 GiB per archive
+    }
+    // KMK <--
 }

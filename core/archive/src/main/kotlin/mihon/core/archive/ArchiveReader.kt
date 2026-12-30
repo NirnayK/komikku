@@ -9,6 +9,11 @@ import java.io.InputStream
 
 class ArchiveReader(pfd: ParcelFileDescriptor) : Closeable {
     val size = pfd.statSize
+    // KMK -->
+    init {
+        require(size > 0L) { "Archive file is empty or has invalid size: $size" }
+    }
+    // KMK <--
     val address = Os.mmap(0, size, OsConstants.PROT_READ, OsConstants.MAP_PRIVATE, pfd.fileDescriptor, 0)
 
     // SY -->

@@ -168,36 +168,44 @@ class LocalSource(
             .firstOrNull { it.name == COMIC_INFO_FILE }
         val comicInfoArchiveFile = mangaDirFiles.firstOrNull { it.name == COMIC_INFO_ARCHIVE }
         val comicInfoArchiveReader = comicInfoArchiveFile?.archiveReader(context)
-        val existingComicInfo =
-            (existingFile?.openInputStream() ?: comicInfoArchiveReader?.getInputStream(COMIC_INFO_FILE))?.use {
-                AndroidXmlReader(it, StandardCharsets.UTF_8.name()).use { xmlReader ->
-                    xml.decodeFromReader<ComicInfo>(xmlReader)
+        // KMK -->
+        try {
+            // KMK <--
+            val existingComicInfo =
+                (existingFile?.openInputStream() ?: comicInfoArchiveReader?.getInputStream(COMIC_INFO_FILE))?.use {
+                    AndroidXmlReader(it, StandardCharsets.UTF_8.name()).use { xmlReader ->
+                        xml.decodeFromReader<ComicInfo>(xmlReader)
+                    }
                 }
+            val newComicInfo = if (existingComicInfo != null) {
+                manga.run {
+                    existingComicInfo.copy(
+                        series = ComicInfo.Series(title),
+                        summary = description?.let { ComicInfo.Summary(it) },
+                        writer = author?.let { ComicInfo.Writer(it) },
+                        penciller = artist?.let { ComicInfo.Penciller(it) },
+                        genre = genre?.let { ComicInfo.Genre(it) },
+                        publishingStatus = ComicInfo.PublishingStatusTachiyomi(
+                            ComicInfoPublishingStatus.toComicInfoValue(status.toLong()),
+                        ),
+                    )
+                }
+            } else {
+                manga.getComicInfo()
             }
-        val newComicInfo = if (existingComicInfo != null) {
-            manga.run {
-                existingComicInfo.copy(
-                    series = ComicInfo.Series(title),
-                    summary = description?.let { ComicInfo.Summary(it) },
-                    writer = author?.let { ComicInfo.Writer(it) },
-                    penciller = artist?.let { ComicInfo.Penciller(it) },
-                    genre = genre?.let { ComicInfo.Genre(it) },
-                    publishingStatus = ComicInfo.PublishingStatusTachiyomi(
-                        ComicInfoPublishingStatus.toComicInfoValue(status.toLong()),
-                    ),
+
+            fileSystem.getMangaDirectory(manga.url)?.let {
+                copyComicInfoFile(
+                    xml.encodeToString(ComicInfo.serializer(), newComicInfo).byteInputStream(),
+                    it,
+                    comicInfoArchiveReader?.encrypted ?: false,
                 )
             }
-        } else {
-            manga.getComicInfo()
+            // KMK -->
+        } finally {
+            comicInfoArchiveReader?.close()
         }
-
-        fileSystem.getMangaDirectory(manga.url)?.let {
-            copyComicInfoFile(
-                xml.encodeToString(ComicInfo.serializer(), newComicInfo).byteInputStream(),
-                it,
-                comicInfoArchiveReader?.encrypted ?: false,
-            )
-        }
+        // KMK <--
     }
     // SY <--
 
@@ -413,7 +421,9 @@ class LocalSource(
                 archive.deleteOnFailure {
                     // KMK <--
                     ZipWriter(context, archive, encrypt = true).use { writer ->
-                        writer.write(comicInfoFileStream.use { it.readBytes() }, COMIC_INFO_FILE)
+                        // KMK -->
+                        writer.write(comicInfoFileStream.use { readBytesBounded(it, MAX_COMIC_INFO_BYTES) }, COMIC_INFO_FILE)
+                        // KMK <--
                     }
                     // KMK -->
                 }
@@ -515,17 +525,60 @@ class LocalSource(
     fun getFormat(chapter: SChapter): Format {
         try {
             val (mangaDirName, chapterName) = chapter.url.split('/', limit = 2)
-            return fileSystem.getBaseDirectory()
-                ?.findFile(mangaDirName)
-                ?.findFile(chapterName)
+            // KMK -->
+            if (!isSafePathSegment(mangaDirName) || !isSafePathSegment(chapterName)) {
+                throw Exception(context.stringResource(MR.strings.chapter_not_found))
+            }
+            val baseDir = fileSystem.getBaseDirectory()
+            val mangaDir = baseDir?.findFile(mangaDirName)
+                ?.takeIf { isContainedIn(baseDir, it) }
+            val chapterFile = mangaDir?.findFile(chapterName)
+                ?.takeIf { isContainedIn(mangaDir, it) }
+            return chapterFile
                 ?.let(Format.Companion::valueOf)
                 ?: throw Exception(context.stringResource(MR.strings.chapter_not_found))
+            // KMK <--
         } catch (_: Format.UnknownFormatException) {
             throw Exception(context.stringResource(MR.strings.local_invalid_format))
         } catch (e: Exception) {
             throw e
         }
     }
+
+    // KMK -->
+    private fun isSafePathSegment(segment: String): Boolean {
+        return segment.isNotBlank() &&
+            segment != "." &&
+            segment != ".." &&
+            !segment.contains('/') &&
+            !segment.contains('\\')
+    }
+
+    private fun isContainedIn(parent: UniFile, child: UniFile): Boolean {
+        if (parent.uri.scheme == "file" && child.uri.scheme == "file") {
+            val parentPath = parent.filePath?.let { java.io.File(it).canonicalPath } ?: return false
+            val childPath = child.filePath?.let { java.io.File(it).canonicalPath } ?: return false
+            return childPath.startsWith(parentPath + java.io.File.separator)
+        }
+        return true
+    }
+
+    private fun readBytesBounded(input: InputStream, maxBytes: Long): ByteArray {
+        val output = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read == -1) break
+            total += read
+            if (total > maxBytes) {
+                throw IllegalStateException("Metadata file exceeds maximum supported size")
+            }
+            output.write(buffer, 0, read)
+        }
+        return output.toByteArray()
+    }
+    // KMK <--
 
     private fun updateCover(chapter: SChapter, manga: SManga): UniFile? {
         return try {
@@ -575,6 +628,10 @@ class LocalSource(
         // SY -->
         const val COMIC_INFO_ARCHIVE = "ComicInfo.cbm"
         // SY <--
+
+        // KMK -->
+        private const val MAX_COMIC_INFO_BYTES = 4L * 1024 * 1024 // 4 MiB
+        // KMK <--
 
         private val LATEST_THRESHOLD = 7.days.inWholeMilliseconds
     }

@@ -43,7 +43,7 @@ actual class LocalCoverManager(
 
         // KMK -->
         // Read it all before the cover is opened, which empties it: the image picked can be the cover itself
-        val image = inputStream.use { it.readBytes() }
+        val image = inputStream.use { readBytesBounded(it, MAX_COVER_BYTES) }
         // KMK <--
 
         var targetFile = find(manga.url)
@@ -80,4 +80,26 @@ actual class LocalCoverManager(
             }
         }
     }
+
+    // KMK -->
+    private fun readBytesBounded(input: InputStream, maxBytes: Long): ByteArray {
+        val output = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read == -1) break
+            total += read
+            if (total > maxBytes) {
+                throw IllegalStateException("Cover image exceeds maximum supported size")
+            }
+            output.write(buffer, 0, read)
+        }
+        return output.toByteArray()
+    }
+
+    companion object {
+        private const val MAX_COVER_BYTES = 32L * 1024 * 1024 // 32 MiB
+    }
+    // KMK <--
 }
