@@ -94,18 +94,26 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
         }
 
         private fun isApplicable(source: BufferedSource): Boolean {
-            val type = source.peek().inputStream().buffered().use { stream ->
-                ImageUtil.findImageType(stream)
+            // KMK -->
+            return source.peek().inputStream().buffered().use { stream ->
+                stream.mark(128)
+                val type = ImageUtil.findImageType(stream)
+                when (type) {
+                    ImageUtil.ImageType.AVIF, ImageUtil.ImageType.JXL, ImageUtil.ImageType.HEIF -> true
+                    null -> {
+                        // SY -->
+                        try {
+                            stream.reset()
+                            CbzCrypto.detectCoverImageArchive(stream)
+                        } catch (_: Exception) {
+                            source.peek().inputStream().use(CbzCrypto::detectCoverImageArchive)
+                        }
+                        // SY <--
+                    }
+                    else -> false
+                }
             }
-            // SY -->
-            source.peek().inputStream().use { stream ->
-                if (CbzCrypto.detectCoverImageArchive(stream)) return true
-            }
-            // SY <--
-            return when (type) {
-                ImageUtil.ImageType.AVIF, ImageUtil.ImageType.JXL, ImageUtil.ImageType.HEIF -> true
-                else -> false
-            }
+            // KMK <--
         }
 
         override fun equals(other: Any?) = other is Factory

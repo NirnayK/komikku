@@ -20,6 +20,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.View.LAYER_TYPE_HARDWARE
+import android.view.View.LAYER_TYPE_NONE
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -116,6 +117,7 @@ import exh.util.mangaType
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableSet
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -1362,6 +1364,9 @@ class ReaderActivity : BaseActivity() {
         }
 
         private val grayBackgroundColor = Color.rgb(0x20, 0x21, 0x25)
+        // KMK -->
+        private var displayProfileJob: Job? = null
+        // KMK <--
 
         /*
          * Initializes the reader subscriptions.
@@ -1458,19 +1463,30 @@ class ReaderActivity : BaseActivity() {
          * Sets the display profile to [path].
          */
         private fun setDisplayProfile(path: String) {
-            val file = UniFile.fromUri(baseContext, path.toUri())
-            if (file != null && file.exists()) {
-                val inputStream = file.openInputStream()
-                val outputStream = ByteArrayOutputStream()
-                inputStream.use { input ->
-                    outputStream.use { output ->
-                        input.copyTo(output)
+            // KMK -->
+            displayProfileJob?.cancel()
+            if (path.isBlank()) {
+                // SubsamplingScaleImageView.setDisplayProfile dereferences displayProfile.length without a null check
+                SubsamplingScaleImageView.setDisplayProfile(byteArrayOf())
+                TachiyomiImageDecoder.displayProfile = null
+                return
+            }
+            displayProfileJob = lifecycleScope.launchIO {
+                val file = UniFile.fromUri(baseContext, path.toUri())
+                if (file != null && file.exists()) {
+                    val data = file.openInputStream().use { input ->
+                        ByteArrayOutputStream().use { output ->
+                            input.copyTo(output)
+                            output.toByteArray()
+                        }
+                    }
+                    withUIContext {
+                        SubsamplingScaleImageView.setDisplayProfile(data)
+                        TachiyomiImageDecoder.displayProfile = data
                     }
                 }
-                val data = outputStream.toByteArray()
-                SubsamplingScaleImageView.setDisplayProfile(data)
-                TachiyomiImageDecoder.displayProfile = data
             }
+            // KMK <--
         }
 
         /**
@@ -1521,7 +1537,9 @@ class ReaderActivity : BaseActivity() {
         }
         private fun setLayerPaint(grayscale: Boolean, invertedColors: Boolean) {
             val paint = if (grayscale || invertedColors) getCombinedPaint(grayscale, invertedColors) else null
-            binding.viewerContainer.setLayerType(LAYER_TYPE_HARDWARE, paint)
+            // KMK -->
+            binding.viewerContainer.setLayerType(if (paint != null) LAYER_TYPE_HARDWARE else LAYER_TYPE_NONE, paint)
+            // KMK <--
         }
     }
 

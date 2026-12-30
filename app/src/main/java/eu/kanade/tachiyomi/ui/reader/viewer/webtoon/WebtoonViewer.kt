@@ -22,6 +22,7 @@ import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.ui.reader.viewer.ViewerNavigation.NavigationRegion
+import eu.kanade.tachiyomi.util.system.DeviceUtil
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import tachiyomi.core.common.util.system.logcat
@@ -64,10 +65,20 @@ class WebtoonViewer(
      */
     private val scrollDistance = activity.resources.displayMetrics.heightPixels * 3 / 4
 
+    // KMK -->
+    private val isHighRamDevice = DeviceUtil.isHighRamDevice(activity)
+
+    private val extraLayoutSpace = if (isHighRamDevice) {
+        activity.resources.displayMetrics.heightPixels
+    } else {
+        scrollDistance
+    }
+    // KMK <--
+
     /**
      * Layout manager of the recycler view.
      */
-    private val layoutManager = WebtoonLayoutManager(activity, scrollDistance)
+    private val layoutManager = WebtoonLayoutManager(activity, /* KMK --> */ extraLayoutSpace /* KMK <-- */)
 
     /**
      * Configuration used by this viewer, like allow taps, or crop image borders.
@@ -99,7 +110,11 @@ class WebtoonViewer(
             .threshold
 
     init {
-        recycler.setItemViewCacheSize(RECYCLER_VIEW_CACHE_SIZE)
+        recycler.setItemViewCacheSize(
+            // KMK -->
+            if (isHighRamDevice) RECYCLER_VIEW_CACHE_SIZE_HIGH_RAM else RECYCLER_VIEW_CACHE_SIZE,
+            // KMK <--
+        )
         recycler.isVisible = false // Don't let the recycler layout yet
         recycler.layoutParams = ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)
         recycler.isFocusable = false
@@ -451,3 +466,6 @@ class WebtoonViewer(
 
 // Double the cache size to reduce rebinds/recycles incurred by the extra layout space on scroll direction changes
 private const val RECYCLER_VIEW_CACHE_SIZE = 4
+// KMK -->
+private const val RECYCLER_VIEW_CACHE_SIZE_HIGH_RAM = 6
+// KMK <--

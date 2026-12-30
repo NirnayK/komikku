@@ -99,6 +99,19 @@ object DeviceUtil {
         return totalMemBytes < 3L * 1024 * 1024 * 1024
     }
 
+    // KMK -->
+    /**
+     * Returns true when the device reports at least 8 GiB of total RAM, allowing
+     * slightly larger image caches and prefetch buffers without regressing lower-end devices.
+     */
+    fun isHighRamDevice(context: Context): Boolean {
+        val memInfo = ActivityManager.MemoryInfo()
+        val activityManager = context.getSystemService<ActivityManager>() ?: return false
+        activityManager.getMemoryInfo(memInfo)
+        return memInfo.totalMem >= HIGH_RAM_THRESHOLD_BYTES
+    }
+    // KMK <--
+
     @SuppressLint("PrivateApi")
     private fun getSystemProperty(key: String?): String? {
         return try {
@@ -111,3 +124,7 @@ object DeviceUtil {
         }
     }
 }
+
+// KMK -->
+private const val HIGH_RAM_THRESHOLD_BYTES = 8L * 1024 * 1024 * 1024
+// KMK <--
