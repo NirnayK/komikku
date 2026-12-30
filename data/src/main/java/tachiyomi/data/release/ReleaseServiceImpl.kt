@@ -6,6 +6,7 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.parseAs
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.domain.release.interactor.GetApplicationRelease
 import tachiyomi.domain.release.model.Release
 import tachiyomi.domain.release.service.ReleaseService
@@ -78,16 +79,31 @@ class ReleaseServiceImpl(
             BUILD_TYPES.find { "-$it" in asset.name } to asset.downloadLink
         }
 
-        return if (!isFoss) {
+        val link = if (!isFoss) {
             map[Build.SUPPORTED_ABIS[0]] ?: map[null]
         } else {
             map[FOSS]
         }
+        // KMK -->
+        return link?.takeIf { isAllowedDownloadUrl(it) }
+        // KMK <--
     }
 
     companion object {
         private const val FOSS = "foss"
         private val BUILD_TYPES = listOf(FOSS, "arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+
+        // KMK -->
+        private val ALLOWED_DOWNLOAD_HOSTS = setOf(
+            "github.com",
+            "objects.githubusercontent.com",
+        )
+
+        private fun isAllowedDownloadUrl(url: String): Boolean {
+            val parsed = url.toHttpUrlOrNull() ?: return false
+            return parsed.isHttps && parsed.host.lowercase() in ALLOWED_DOWNLOAD_HOSTS
+        }
+        // KMK <--
 
         /**
          * Regular expression that matches a mention to a valid GitHub username, like it's

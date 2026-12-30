@@ -334,6 +334,7 @@ class MyAnimeListApi(
                 .appendQueryParameter("client_id", CLIENT_ID)
                 .appendQueryParameter("code_challenge", newLoginCodeVerifier(trackPreferences, tracker))
                 .appendQueryParameter("response_type", "code")
+                .appendQueryParameter("state", trackPreferences.newOAuthState(tracker))
                 .build()
         }
         // KMK <--

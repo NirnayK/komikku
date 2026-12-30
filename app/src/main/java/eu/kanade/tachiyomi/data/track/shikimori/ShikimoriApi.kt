@@ -3,7 +3,9 @@ package eu.kanade.tachiyomi.data.track.shikimori
 import android.net.Uri
 import androidx.compose.ui.util.fastAny
 import androidx.core.net.toUri
+import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.tachiyomi.data.database.models.Track
+import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.track.model.TrackMangaMetadata
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.data.track.shikimori.dto.SMAddMangaResponse
@@ -26,6 +28,8 @@ import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import tachiyomi.core.common.util.lang.withIOContext
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
 import tachiyomi.domain.track.model.Track as DomainTrack
 
@@ -226,11 +230,17 @@ class ShikimoriApi(
         private const val CLIENT_ID = "hst3O_VlZ0HrrXcnZAd6m-SCIc1_mv5cQV-3nQCdJ0E"
         private const val CLIENT_SECRET = "n1Pn9AIKvUhDzjehfPt_5nk7xbr4wSnas6djggw_AjE"
 
-        fun authUrl(): Uri = LOGIN_URL.toUri().buildUpon()
+        // KMK -->
+        fun authUrl(
+            trackPreferences: TrackPreferences = Injekt.get(),
+            tracker: Shikimori = Injekt.get<TrackerManager>().shikimori,
+        ): Uri = LOGIN_URL.toUri().buildUpon()
             .appendQueryParameter("client_id", CLIENT_ID)
             .appendQueryParameter("redirect_uri", REDIRECT_URL)
             .appendQueryParameter("response_type", "code")
+            .appendQueryParameter("state", trackPreferences.newOAuthState(tracker))
             .build()
+        // KMK <--
 
         fun refreshTokenRequest(token: String) = POST(
             OAUTH_URL,

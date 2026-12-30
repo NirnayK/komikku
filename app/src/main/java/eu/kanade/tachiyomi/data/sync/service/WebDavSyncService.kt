@@ -16,6 +16,7 @@ import kotlinx.serialization.protobuf.ProtoBuf
 import okhttp3.ConnectionPool
 import okhttp3.Credentials
 import okhttp3.Headers
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -58,10 +59,18 @@ class WebDavSyncService(
     }
 
     private fun validateSettings(): Boolean {
-        if (url.isEmpty() || !url.startsWith("http")) {
+        // KMK -->
+        val parsedUrl = url.toHttpUrlOrNull()
+        if (parsedUrl == null || (parsedUrl.scheme != "http" && parsedUrl.scheme != "https")) {
             notifier.showSyncError("Invalid WebDAV URL. Please check your settings.")
             return false
         }
+        val segments = folder.split('/').filter { it.isNotEmpty() }
+        if (segments.any { it == ".." || it == "." || it.contains('\\') }) {
+            notifier.showSyncError("Invalid WebDAV folder path.")
+            return false
+        }
+        // KMK <--
         if (username.isBlank() || password.isBlank()) {
             notifier.showSyncError("Username or password cannot be empty.")
             return false

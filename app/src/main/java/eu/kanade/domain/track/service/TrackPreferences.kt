@@ -6,6 +6,9 @@ import eu.kanade.tachiyomi.data.track.anilist.Anilist
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.getEnum
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
 
 class TrackPreferences(
     private val preferenceStore: PreferenceStore,
@@ -46,6 +49,61 @@ class TrackPreferences(
         Preference.appStateKey("track_pkce_code_verifier_${tracker.id}"),
         "",
     )
+
+    /**
+     * Single-use OAuth CSRF `state` for an in-flight tracker login.
+     */
+    fun trackOAuthState(tracker: Tracker) = preferenceStore.getString(
+        Preference.appStateKey("track_oauth_state_${tracker.id}"),
+        "",
+    )
+
+    fun newOAuthState(tracker: Tracker): String {
+        return generateOAuthState().also { trackOAuthState(tracker).set(it) }
+    }
+
+    fun consumeOAuthState(tracker: Tracker, returnedState: String?): Boolean {
+        val pref = trackOAuthState(tracker)
+        val expected = pref.get()
+        val matched = statesEqual(expected, returnedState)
+        if (matched) pref.delete()
+        return matched
+    }
+
+    val googleDriveOAuthState: Preference<String> = preferenceStore.getString(
+        Preference.appStateKey("google_drive_oauth_state"),
+        "",
+    )
+
+    val googleDrivePkceCodeVerifier: Preference<String> = preferenceStore.getString(
+        Preference.appStateKey("google_drive_pkce_code_verifier"),
+        "",
+    )
+
+    fun newGoogleDriveOAuthState(): String {
+        return generateOAuthState().also { googleDriveOAuthState.set(it) }
+    }
+
+    fun consumeGoogleDriveOAuthState(returnedState: String?): Boolean {
+        val expected = googleDriveOAuthState.get()
+        val matched = statesEqual(expected, returnedState)
+        if (matched) googleDriveOAuthState.delete()
+        return matched
+    }
+
+    private fun generateOAuthState(): String {
+        val bytes = ByteArray(32)
+        SecureRandom().nextBytes(bytes)
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
+
+    private fun statesEqual(expected: String, actual: String?): Boolean {
+        if (expected.isEmpty() || actual.isNullOrEmpty()) return false
+        return MessageDigest.isEqual(
+            expected.toByteArray(Charsets.UTF_8),
+            actual.toByteArray(Charsets.UTF_8),
+        )
+    }
     // KMK <--
 
     val anilistScoreType: Preference<String> = preferenceStore.getString("anilist_score_type", Anilist.POINT_10)

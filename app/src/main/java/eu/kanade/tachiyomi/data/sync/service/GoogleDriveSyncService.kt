@@ -17,7 +17,9 @@ import com.google.api.services.drive.Drive
 import com.google.api.services.drive.DriveScopes
 import com.google.api.services.drive.model.File
 import eu.kanade.domain.sync.SyncPreferences
+import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.tachiyomi.data.backup.models.Backup
+import eu.kanade.tachiyomi.util.PkceUtil
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
@@ -30,9 +32,12 @@ import tachiyomi.i18n.MR
 import tachiyomi.i18n.sy.SYMR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
+import java.security.MessageDigest
+import java.util.Base64
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
@@ -121,7 +126,9 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
         try {
             drive.files().get(gdriveFileId).executeMediaAsInputStream().use { inputStream ->
                 GZIPInputStream(inputStream).use { gzipInputStream ->
-                    val byteArray = gzipInputStream.readBytes()
+                    // KMK -->
+                    val byteArray = readBoundedBytes(gzipInputStream, MAX_SYNC_DECOMPRESSED_BYTES)
+                    // KMK <--
                     val backup = protoBuf.decodeFromByteArray(Backup.serializer(), byteArray)
                     val deviceId = fileList[0].appProperties["deviceId"] ?: ""
                     return SyncData(deviceId = deviceId, backup = backup)
@@ -247,6 +254,28 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
             }
         }
     }
+
+    // KMK -->
+    companion object {
+        private const val MAX_SYNC_DECOMPRESSED_BYTES = 128L * 1024 * 1024
+
+        private fun readBoundedBytes(input: java.io.InputStream, maxBytes: Long): ByteArray {
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8 * 1024)
+            var total = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read == -1) break
+                total += read
+                if (total > maxBytes) {
+                    throw IOException("Sync payload exceeds maximum allowed size ($maxBytes bytes)")
+                }
+                output.write(buffer, 0, read)
+            }
+            return output.toByteArray()
+        }
+    }
+    // KMK <--
 }
 
 class GoogleDriveService(private val context: Context) {
@@ -255,6 +284,10 @@ class GoogleDriveService(private val context: Context) {
         const val REDIRECT_URI = "eu.kanade.google.oauth:/oauth2redirect"
     }
     private val syncPreferences = Injekt.get<SyncPreferences>()
+
+    // KMK -->
+    private val trackPreferences = Injekt.get<TrackPreferences>()
+    // KMK <--
 
     init {
         initGoogleDriveService()
@@ -312,10 +345,22 @@ class GoogleDriveService(private val context: Context) {
             listOf(DriveScopes.DRIVE_FILE, DriveScopes.DRIVE_APPDATA),
         ).setAccessType("offline").build()
 
+        // KMK -->
+        val state = trackPreferences.newGoogleDriveOAuthState()
+        val codeVerifier = PkceUtil.generateCodeVerifier()
+            .also { trackPreferences.googleDrivePkceCodeVerifier.set(it) }
+        val codeChallenge = Base64.getUrlEncoder()
+            .withoutPadding()
+            .encodeToString(MessageDigest.getInstance("SHA-256").digest(codeVerifier.toByteArray(Charsets.UTF_8)))
+
         return flow.newAuthorizationUrl()
             .setRedirectUri(REDIRECT_URI)
             .setApprovalPrompt("force")
+            .setState(state)
+            .set("code_challenge", codeChallenge)
+            .set("code_challenge_method", "S256")
             .build()
+        // KMK <--
     }
     internal suspend fun refreshToken() = withIOContext {
         val refreshToken = syncPreferences.googleDriveRefreshToken.get()
@@ -416,14 +461,38 @@ class GoogleDriveService(private val context: Context) {
             context.assets.open("client_secrets.json").reader(),
         )
 
-        val tokenResponse: GoogleTokenResponse = GoogleAuthorizationCodeTokenRequest(
-            NetHttpTransport(),
-            jsonFactory,
-            secrets.installed.clientId,
-            secrets.installed.clientSecret,
-            authorizationCode,
-            REDIRECT_URI,
-        ).setGrantType("authorization_code").execute()
+        // KMK -->
+        val codeVerifierPref = trackPreferences.googleDrivePkceCodeVerifier
+        val codeVerifier = codeVerifierPref.get()
+        if (codeVerifier.isEmpty()) {
+            logcat(LogPriority.ERROR) { "Google Drive login failed: no PKCE code verifier stored" }
+            activity.runOnUiThread {
+                onFailure("Missing OAuth PKCE verifier")
+            }
+            return
+        }
+        codeVerifierPref.delete()
+
+        val tokenResponse: GoogleTokenResponse = try {
+            GoogleAuthorizationCodeTokenRequest(
+                NetHttpTransport(),
+                jsonFactory,
+                secrets.installed.clientId,
+                secrets.installed.clientSecret,
+                authorizationCode,
+                REDIRECT_URI,
+            )
+                .setGrantType("authorization_code")
+                .set("code_verifier", codeVerifier)
+                .execute()
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, throwable = e) { "Failed to exchange Google Drive authorization code" }
+            activity.runOnUiThread {
+                onFailure(e.localizedMessage ?: "Unknown error")
+            }
+            return
+        }
+        // KMK <--
 
         try {
             // Save the access token and refresh token
