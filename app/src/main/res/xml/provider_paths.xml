@@ -1,19 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
+    <!-- KMK -->
+    <!-- Kept as directory root because ExtensionInstaller writes extension_*.apk directly in cacheDir (also covers shared_image/ and update.apk) -->
     <cache-path
         name="cache_files"
         path="." />
     <external-path
-        name="ext"
-        path="." />
+        name="ext_pictures"
+        path="Pictures/" />
+    <!-- Kept as directory root because CrashLogUtil and BackupRestorer write directly in externalCacheDir -->
     <external-cache-path
         name="ext_cache_files"
         path="." />
-    <external-files-path
-        name="ext_files"
-        path="." />
-    <!--suppress AndroidElementNotAllowed -->
-    <root-path
-        name="ext_storage"
-        path="/storage/" />
+    <!-- /KMK -->
 </paths>

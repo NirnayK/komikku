@@ -140,8 +140,22 @@ class DownloadProvider(
                     null
                 } else {
                     val (mangaDirName, chapterDirName) = splitUrl
-                    mangaDir.findFile(chapterDirName)
-                        ?: storageManager.getLocalSourceDirectory()?.findFile(mangaDirName)?.findFile(chapterDirName)
+                    if (!isSafePathSegment(mangaDirName) || !isSafePathSegment(chapterDirName)) {
+                        logcat(LogPriority.WARN) { "Skipping unsafe local chapter path segment" }
+                        null
+                    } else {
+                        val candidateFromManga = mangaDir.findFile(chapterDirName)
+                            ?.takeIf { isContainedIn(mangaDir, it) }
+                        if (candidateFromManga != null) {
+                            candidateFromManga
+                        } else {
+                            val localRoot = storageManager.getLocalSourceDirectory()
+                            val resolvedMangaDir = localRoot?.findFile(mangaDirName)
+                                ?.takeIf { isContainedIn(localRoot, it) }
+                            resolvedMangaDir?.findFile(chapterDirName)
+                                ?.takeIf { isContainedIn(resolvedMangaDir, it) }
+                        }
+                    }
                 }
             } else {
                 // KMK <--
@@ -312,4 +326,23 @@ class DownloadProvider(
             }
         }
     }
+
+    // KMK -->
+    private fun isSafePathSegment(segment: String): Boolean {
+        return segment.isNotBlank() &&
+            segment != "." &&
+            segment != ".." &&
+            !segment.contains('/') &&
+            !segment.contains('\\')
+    }
+
+    private fun isContainedIn(parent: UniFile, child: UniFile): Boolean {
+        if (parent.uri.scheme == "file" && child.uri.scheme == "file") {
+            val parentPath = parent.filePath?.let { java.io.File(it).canonicalPath } ?: return false
+            val childPath = child.filePath?.let { java.io.File(it).canonicalPath } ?: return false
+            return childPath.startsWith(parentPath + java.io.File.separator)
+        }
+        return true
+    }
+    // KMK <--
 }

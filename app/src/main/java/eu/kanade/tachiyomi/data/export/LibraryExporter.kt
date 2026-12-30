@@ -80,8 +80,11 @@ object LibraryExporter {
     // KMK <--
 
     private val escapeRequired = listOf("\r", "\n", "\"", ",")
+    // KMK -->
+    private val formulaPrefixes = setOf('=', '+', '-', '@', '\t', '\r')
 
-    private fun generateCsvData(favorites: List<Manga>, options: ExportOptions): String {
+    internal fun generateCsvData(favorites: List<Manga>, options: ExportOptions): String {
+        // KMK <--
         val columnSize = listOf(
             options.includeTitle,
             options.includeAuthor,
@@ -102,11 +105,14 @@ object LibraryExporter {
         return rows.joinToString("\r\n") { columns ->
             columns.joinToString(",") columns@{ column ->
                 if (column.isNullOrBlank()) return@columns ""
-                if (escapeRequired.any { column.contains(it) }) {
-                    column.replace("\"", "\"\"").let { "\"$it\"" }
+                // KMK -->
+                val safeColumn = if (column[0] in formulaPrefixes) "'$column" else column
+                if (escapeRequired.any { safeColumn.contains(it) }) {
+                    safeColumn.replace("\"", "\"\"").let { "\"$it\"" }
                 } else {
-                    column
+                    safeColumn
                 }
+                // KMK <--
             }
         }
     }

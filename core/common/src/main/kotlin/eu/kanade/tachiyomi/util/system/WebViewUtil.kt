@@ -114,9 +114,20 @@ fun WebView.setDefaultSettings() {
         setSupportZoom(true)
         builtInZoomControls = true
         displayZoomControls = false
+
+        // KMK -->
+        allowFileAccess = false
+        allowContentAccess = false
+        @Suppress("DEPRECATION")
+        allowFileAccessFromFileURLs = false
+        @Suppress("DEPRECATION")
+        allowUniversalAccessFromFileURLs = false
+        // KMK <--
     }
 
-    CookieManager.getInstance().acceptThirdPartyCookies(this)
+    // KMK -->
+    // Removed no-op CookieManager.getInstance().acceptThirdPartyCookies(this) getter call
+    // KMK <--
 }
 
 /**

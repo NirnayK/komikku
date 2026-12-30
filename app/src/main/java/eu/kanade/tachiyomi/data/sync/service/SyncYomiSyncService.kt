@@ -19,6 +19,7 @@ import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
 import logcat.logcat
 import okhttp3.Headers
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -39,7 +40,31 @@ class SyncYomiSyncService(
 
     // KMK -->
     companion object {
-        private val client by lazy { OkHttpClient() }
+        private const val MAX_ERROR_BODY_LENGTH = 200
+
+        // Disable redirects so OkHttp never forwards the custom X-API-Token header cross-origin
+        private val client by lazy {
+            OkHttpClient.Builder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+        }
+
+        private fun sanitizeErrorBody(body: String): String {
+            return body
+                .replace(Regex("[\\r\\n\\t]+"), " ")
+                .trim()
+                .take(MAX_ERROR_BODY_LENGTH)
+        }
+    }
+
+    private fun validatedBaseUrl(): String {
+        val rawHost = syncPreferences.clientHost.get().trim().trimEnd('/')
+        val parsed = rawHost.toHttpUrlOrNull()
+        if (parsed == null || (parsed.scheme != "http" && parsed.scheme != "https")) {
+            throw SyncYomiException("Invalid SyncYomi server URL")
+        }
+        return parsed.toString().trimEnd('/')
     }
     // KMK <--
 
@@ -107,7 +132,9 @@ class SyncYomiSyncService(
     }
 
     private suspend fun pullSyncData(): Pair<SyncData?, String> {
-        val host = syncPreferences.clientHost.get()
+        // KMK -->
+        val host = validatedBaseUrl()
+        // KMK <--
         val apiKey = syncPreferences.clientAPIKey.get()
         val downloadUrl = "$host/api/sync/content"
 
@@ -157,10 +184,13 @@ class SyncYomiSyncService(
                 Pair(null, "")
             }
         } else {
-            val responseBody = response.body.string()
-            notifier.showSyncError("Failed to download sync data: $responseBody")
-            logcat(LogPriority.ERROR) { "SyncError: $responseBody" }
-            throw SyncYomiException("Failed to download sync data: $responseBody")
+            // KMK -->
+            val responseBody = sanitizeErrorBody(response.body.string())
+            val errorMessage = "Failed to download sync data (HTTP ${response.code}): $responseBody"
+            notifier.showSyncError(errorMessage)
+            logcat(LogPriority.ERROR) { "SyncError: HTTP ${response.code}: $responseBody" }
+            throw SyncYomiException(errorMessage)
+            // KMK <--
         }
     }
 
@@ -170,7 +200,9 @@ class SyncYomiSyncService(
     private suspend fun pushSyncData(syncData: SyncData, eTag: String): Boolean {
         val backup = syncData.backup ?: return true
 
-        val host = syncPreferences.clientHost.get()
+        // KMK -->
+        val host = validatedBaseUrl()
+        // KMK <--
         val apiKey = syncPreferences.clientAPIKey.get()
         val uploadUrl = "$host/api/sync/content"
 
@@ -207,9 +239,11 @@ class SyncYomiSyncService(
                     logcat(LogPriority.DEBUG) { "SyncYomi sync failed with 412" }
                     return false
                 } else {
-                    val responseBody = response.body.string()
-                    notifier.showSyncError("Failed to upload sync data: $responseBody")
-                    logcat(LogPriority.ERROR) { "SyncError: $responseBody" }
+                    // KMK -->
+                    val responseBody = sanitizeErrorBody(response.body.string())
+                    notifier.showSyncError("Failed to upload sync data (HTTP ${response.code}): $responseBody")
+                    logcat(LogPriority.ERROR) { "SyncError: HTTP ${response.code}: $responseBody" }
+                    // KMK <--
                     return false
                 }
             }
@@ -218,7 +252,9 @@ class SyncYomiSyncService(
     private suspend fun reportSyncEvent(event: SyncEventStatus, message: String? = null) {
         withContext(NonCancellable) {
             try {
-                val host = syncPreferences.clientHost.get()
+                // KMK -->
+                val host = validatedBaseUrl()
+                // KMK <--
                 val apiKey = syncPreferences.clientAPIKey.get()
                 val url = "$host/api/sync/event"
 

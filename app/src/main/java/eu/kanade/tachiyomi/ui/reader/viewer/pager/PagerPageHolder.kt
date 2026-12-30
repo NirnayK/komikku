@@ -182,11 +182,11 @@ class PagerPageHolder(
 
         try {
             val (source, isAnimated, background) = withIOContext {
-                streamFn().buffered(16).use { source ->
+                streamFn().buffered(/* KMK --> */ 16 * 1024 /* KMK <-- */).use { source ->
                     // SY -->
                     if (extraPage != null) {
                         streamFn2?.invoke()
-                            ?.buffered(16)
+                            ?.buffered(/* KMK --> */ 16 * 1024 /* KMK <-- */)
                     } else {
                         null
                     }.use { source2 ->

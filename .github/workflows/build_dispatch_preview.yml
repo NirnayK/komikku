@@ -17,7 +17,7 @@ on:
 #      - '.github/workflows/**'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -27,30 +27,39 @@ jobs:
   trigger_preview_build:
     name: Trigger preview build
     runs-on: 'ubuntu-24.04'
+    permissions:
+      contents: write # push preview tag to repository
 
     steps:
       - name: Clone repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          # Needs persisted credentials for `git push origin` in Create Tag step below
 
       - name: Prepare build
         id: prepare_build
         run: |
           commit_count=$(git rev-list --count HEAD)
           echo "COMMIT_COUNT=$commit_count"
-          echo "COMMIT_COUNT=$commit_count" >> $GITHUB_OUTPUT
+          echo "COMMIT_COUNT=$commit_count" >> "$GITHUB_OUTPUT"
 
       - name: Create Tag 'r${{ steps.prepare_build.outputs.COMMIT_COUNT }}'
-        if: ${{ github.ref }} == "refs/heads/master"
+        if: github.ref == 'refs/heads/master'
+        env:
+          COMMIT_COUNT: ${{ steps.prepare_build.outputs.COMMIT_COUNT }}
         run: |
-          git tag "r${{ steps.prepare_build.outputs.COMMIT_COUNT }}"
-          git push origin "r${{ steps.prepare_build.outputs.COMMIT_COUNT }}"
-          echo "New tag created: r${{ steps.prepare_build.outputs.COMMIT_COUNT }}"
+          git tag "r${COMMIT_COUNT}"
+          git push origin "r${COMMIT_COUNT}"
+          echo "New tag created: r${COMMIT_COUNT}"
 
-      - name: Get branch names
+      - name: Prepare dispatch inputs
         id: branch_names
-        uses: tj-actions/branch-names@5250492686b253f06fa55861556d1027b067aeb5 # v9.0.2
+        env:
+          BRANCH_NAME: ${{ github.ref_name }}
+        run: |
+          inputs=$(jq -cn --arg ref "$BRANCH_NAME" '{"git-ref": $ref}')
+          echo "inputs=${inputs}" >> "$GITHUB_OUTPUT"
 
       - name: Invoke workflow in preview repo
         uses: benc-uk/workflow-dispatch@d004979be141727c7a17c28f603e2facc40d0855 # v1.3.3
@@ -59,4 +68,4 @@ jobs:
           repo: komikku-app/komikku-preview
           ref: "refs/heads/main"
           token: "${{ secrets.BOT_PAT }}"
-          inputs: '{ "git-ref": "${{ steps.branch_names.outputs.current_branch }}" }'
+          inputs: "${{ steps.branch_names.outputs.inputs }}"

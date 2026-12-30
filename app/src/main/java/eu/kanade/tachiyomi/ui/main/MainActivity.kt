@@ -74,6 +74,7 @@ import eu.kanade.presentation.more.settings.screen.data.RestoreBackupScreen
 import eu.kanade.presentation.util.AssistContentScreen
 import eu.kanade.presentation.util.DefaultNavigatorScreenTransition
 import eu.kanade.tachiyomi.BuildConfig
+import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.data.BackupRestoreStatus
 import eu.kanade.tachiyomi.data.LibraryUpdateStatus
 import eu.kanade.tachiyomi.data.SyncStatus
@@ -88,6 +89,7 @@ import eu.kanade.tachiyomi.data.updater.AppUpdateChecker
 import eu.kanade.tachiyomi.data.updater.AppUpdateJob
 import eu.kanade.tachiyomi.extension.api.ExtensionApi
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
+import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegate
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreen
 import eu.kanade.tachiyomi.ui.browse.source.feed.SourceFeedScreen
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalSearchScreen
@@ -97,6 +99,7 @@ import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.more.NewUpdateScreen
 import eu.kanade.tachiyomi.ui.more.OnboardingScreen
 import eu.kanade.tachiyomi.ui.more.WhatsNewScreen
+import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.isAuthenticationSupported
 import eu.kanade.tachiyomi.util.system.dpToPx
 import eu.kanade.tachiyomi.util.system.isDebugBuildType
 import eu.kanade.tachiyomi.util.system.isNavigationBarNeedsScrim
@@ -167,6 +170,16 @@ class MainActivity : BaseActivity() {
     var ready = false
 
     private var navigator: Navigator? = null
+
+    // KMK -->
+    private var pendingIntentAfterUnlock: Intent? = null
+
+    private fun isAppLockActive(): Boolean {
+        return SecureActivityDelegate.requireUnlock &&
+            Injekt.get<SecurityPreferences>().useAuthenticator.get() &&
+            isAuthenticationSupported()
+    }
+    // KMK <--
 
     // AM (CONNECTIONS) -->
     private val connectionsPreferences: ConnectionsPreferences by injectLazy()
@@ -293,8 +306,15 @@ class MainActivity : BaseActivity() {
                     this@MainActivity.navigator = navigator
 
                     if (isLaunch) {
-                        // Set start screen
-                        handleIntentAction(intent, navigator)
+                        // KMK -->
+                        if (isAppLockActive()) {
+                            pendingIntentAfterUnlock = intent
+                            ready = true
+                        } else {
+                            // Set start screen
+                            handleIntentAction(intent, navigator)
+                        }
+                        // KMK <--
 
                         // Reset Incognito Mode on relaunch
                         preferences.incognitoMode.set(false)
@@ -485,6 +505,18 @@ class MainActivity : BaseActivity() {
     }
 
     // KMK -->
+    override fun onResume() {
+        super.onResume()
+        if (!SecureActivityDelegate.requireUnlock) {
+            val pending = pendingIntentAfterUnlock
+            val nav = navigator
+            if (pending != null && nav != null) {
+                pendingIntentAfterUnlock = null
+                handleIntentAction(pending, nav)
+            }
+        }
+    }
+
     override fun onPause() {
         super.onPause()
         MangaCoverMetadata.savePrefs()
@@ -519,7 +551,15 @@ class MainActivity : BaseActivity() {
                 componentActivity.addOnNewIntentListener(consumer)
                 awaitClose { componentActivity.removeOnNewIntentListener(consumer) }
             }
-                .collectLatest { handleIntentAction(it, navigator) }
+                .collectLatest {
+                    // KMK -->
+                    if (isAppLockActive()) {
+                        pendingIntentAfterUnlock = it
+                    } else {
+                        handleIntentAction(it, navigator)
+                    }
+                    // KMK <--
+                }
         }
     }
 
@@ -744,10 +784,16 @@ class MainActivity : BaseActivity() {
             }
             Intent.ACTION_VIEW -> {
                 // Handling opening of backup files
-                if (intent.data.toString().endsWith(".tachibk")) {
+                // KMK -->
+                val viewUri = intent.data
+                val viewScheme = viewUri?.scheme?.lowercase()
+                if ((viewScheme == "content" || viewScheme == "file") &&
+                    viewUri.toString().endsWith(".tachibk")
+                ) {
                     navigator.popUntilRoot()
-                    navigator.push(RestoreBackupScreen(intent.data.toString()))
+                    navigator.push(RestoreBackupScreen(viewUri.toString()))
                 }
+                // KMK <--
                 // Deep link to add extension store
                 else if (intent.isAddExtensionStoreIntent()) {
                     intent.data?.getQueryParameter("url")?.let { repoUrl ->

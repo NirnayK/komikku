@@ -72,12 +72,22 @@ internal object ExtensionLoader {
         (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PackageManager.GET_SIGNING_CERTIFICATES else 0)
 
     private const val PRIVATE_EXTENSION_EXTENSION = "ext"
+    // KMK -->
+    private val PACKAGE_NAME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$")
+    private val SHA256_HEX_REGEX = Regex("^[0-9a-fA-F]{64}$")
+    // KMK <--
 
     private fun getPrivateExtensionDir(context: Context) = File(context.filesDir, "exts")
 
     fun installPrivateExtensionFile(context: Context, file: File): Boolean {
         val extension = context.packageManager.getPackageArchiveInfo(file.absolutePath, PACKAGE_FLAGS)
             ?.takeIf { isPackageAnExtension(it) } ?: return false
+        // KMK -->
+        if (!isValidPackageName(extension.packageName)) {
+            logcat(LogPriority.ERROR) { "Invalid extension package name: ${extension.packageName}" }
+            return false
+        }
+        // KMK <--
         val currentExtension = getExtensionPackageInfoFromPkgName(context, extension.packageName)
 
         if (currentExtension != null) {
@@ -94,10 +104,13 @@ internal object ExtensionLoader {
                 return false
             }
 
-            if (!extensionSignatures.containsAll(getSignatures(currentExtension)!!)) {
+            // KMK -->
+            val currentSignatures = getSignatures(currentExtension)
+            if (currentSignatures.isNullOrEmpty() || !extensionSignatures.containsAll(currentSignatures)) {
                 logcat(LogPriority.ERROR) { "Installed extension signature is not matched." }
                 return false
             }
+            // KMK <--
         }
 
         val target = File(getPrivateExtensionDir(context), "${extension.packageName}.$PRIVATE_EXTENSION_EXTENSION")
@@ -121,22 +134,54 @@ internal object ExtensionLoader {
 
     // KMK -->
     /**
-     * Returns false if the extension apk in [file] would replace an installed extension that is signed by
-     * another key. Both Android and [installPrivateExtensionFile] refuse such an update, so callers can stop
-     * early and tell the user why.
+     * Returns false if the extension apk in [file] cannot be verified or would replace an installed extension
+     * that is signed by another key. Both Android and [installPrivateExtensionFile] refuse such an update, so
+     * callers can stop early and tell the user why.
      */
     fun isSignedLikeInstalled(context: Context, file: File): Boolean {
         val extension = context.packageManager.getPackageArchiveInfo(file.absolutePath, PACKAGE_FLAGS)
-            ?: return true
+            ?: return false
+        val extensionSignatures = getSignatures(extension)?.takeIf { it.isNotEmpty() } ?: return false
         val currentExtension = getExtensionPackageInfoFromPkgName(context, extension.packageName)
             ?: return true
-        val extensionSignatures = getSignatures(extension) ?: return true
-        val currentSignatures = getSignatures(currentExtension) ?: return true
+        val currentSignatures = getSignatures(currentExtension)?.takeIf { it.isNotEmpty() } ?: return false
         return extensionSignatures.containsAll(currentSignatures)
     }
+
+    /**
+     * Validates a downloaded extension APK against the expected repository metadata before installation.
+     */
+    fun isValidExtensionArchive(
+        context: Context,
+        file: File,
+        expectedPkgName: String,
+        expectedVersionCode: Long,
+        expectedSignatureHash: String,
+    ): Boolean {
+        if (!isValidPackageName(expectedPkgName)) return false
+        if (!SHA256_HEX_REGEX.matches(expectedSignatureHash)) return false
+        val extension = context.packageManager.getPackageArchiveInfo(file.absolutePath, PACKAGE_FLAGS)
+            ?: return false
+        if (!isPackageAnExtension(extension)) return false
+        if (extension.packageName != expectedPkgName) return false
+        if (PackageInfoCompat.getLongVersionCode(extension) != expectedVersionCode) return false
+        val extensionSignatures = getSignatures(extension)?.takeIf { it.isNotEmpty() } ?: return false
+        val hasMultipleSigners = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            extension.signingInfo?.hasMultipleSigners() == true
+        return if (hasMultipleSigners) {
+            extensionSignatures.any { it.equals(expectedSignatureHash, ignoreCase = true) }
+        } else {
+            extensionSignatures.last().equals(expectedSignatureHash, ignoreCase = true)
+        }
+    }
+
+    fun isValidPackageName(pkgName: String): Boolean = PACKAGE_NAME_REGEX.matches(pkgName)
     // KMK <--
 
     fun uninstallPrivateExtension(context: Context, pkgName: String) {
+        // KMK -->
+        if (!isValidPackageName(pkgName)) return
+        // KMK <--
         File(getPrivateExtensionDir(context), "$pkgName.$PRIVATE_EXTENSION_EXTENSION").delete()
     }
 
@@ -228,20 +273,26 @@ internal object ExtensionLoader {
     }
 
     private fun getExtensionInfoFromPkgName(context: Context, pkgName: String): ExtensionInfo? {
-        val privateExtensionFile = File(getPrivateExtensionDir(context), "$pkgName.$PRIVATE_EXTENSION_EXTENSION")
-        val privatePkg = if (privateExtensionFile.isFile) {
-            context.packageManager.getPackageArchiveInfo(privateExtensionFile.absolutePath, PACKAGE_FLAGS)
-                ?.takeIf { isPackageAnExtension(it) }
-                ?.let {
-                    it.applicationInfo!!.fixBasePaths(privateExtensionFile.absolutePath)
-                    ExtensionInfo(
-                        packageInfo = it,
-                        isShared = false,
-                    )
-                }
+        // KMK -->
+        val privatePkg = if (isValidPackageName(pkgName)) {
+            val privateExtensionFile = File(getPrivateExtensionDir(context), "$pkgName.$PRIVATE_EXTENSION_EXTENSION")
+            if (privateExtensionFile.isFile) {
+                context.packageManager.getPackageArchiveInfo(privateExtensionFile.absolutePath, PACKAGE_FLAGS)
+                    ?.takeIf { isPackageAnExtension(it) }
+                    ?.let {
+                        it.applicationInfo!!.fixBasePaths(privateExtensionFile.absolutePath)
+                        ExtensionInfo(
+                            packageInfo = it,
+                            isShared = false,
+                        )
+                    }
+            } else {
+                null
+            }
         } else {
             null
         }
+        // KMK <--
 
         val sharedPkg = try {
             context.packageManager.getPackageInfo(pkgName, PACKAGE_FLAGS)
@@ -430,7 +481,9 @@ internal object ExtensionLoader {
      */
     private fun getSignatures(pkgInfo: PackageInfo): List<String>? {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val signingInfo = pkgInfo.signingInfo!!
+            // KMK -->
+            val signingInfo = pkgInfo.signingInfo ?: return null
+            // KMK <--
             if (signingInfo.hasMultipleSigners()) {
                 signingInfo.apkContentsSigners
             } else {

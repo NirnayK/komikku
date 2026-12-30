@@ -118,10 +118,21 @@ class BackupRestorer(
             }
             // SY <--
             if (options.appSettings) {
-                restoreAppPreferences(backup.backupPreferences, backup.backupCategories.takeIf { options.categories })
+                restoreAppPreferences(
+                    backup.backupPreferences,
+                    backup.backupCategories.takeIf { options.categories },
+                    // KMK -->
+                    allowPrivatePreferences = options.privateSettings,
+                    // KMK <--
+                )
             }
             if (options.sourceSettings) {
-                restoreSourcePreferences(backup.backupSourcePreferences)
+                restoreSourcePreferences(
+                    backup.backupSourcePreferences,
+                    // KMK -->
+                    allowPrivatePreferences = options.privateSettings,
+                    // KMK <--
+                )
             }
             if (options.libraryEntries) {
                 restoreManga(backup.backupManga, if (options.categories) backup.backupCategories else emptyList())
@@ -209,11 +220,17 @@ class BackupRestorer(
     private fun CoroutineScope.restoreAppPreferences(
         preferences: List<BackupPreference>,
         categories: List<BackupCategory>?,
+        // KMK -->
+        allowPrivatePreferences: Boolean,
+        // KMK <--
     ) = launch {
         ensureActive()
         preferenceRestorer.restoreApp(
             preferences,
             categories,
+            // KMK -->
+            allowPrivatePreferences = allowPrivatePreferences,
+            // KMK <--
         )
 
         restoreProgress += 1
@@ -230,9 +247,19 @@ class BackupRestorer(
         }
     }
 
-    private fun CoroutineScope.restoreSourcePreferences(preferences: List<BackupSourcePreferences>) = launch {
+    private fun CoroutineScope.restoreSourcePreferences(
+        preferences: List<BackupSourcePreferences>,
+        // KMK -->
+        allowPrivatePreferences: Boolean,
+        // KMK <--
+    ) = launch {
         ensureActive()
-        preferenceRestorer.restoreSource(preferences)
+        preferenceRestorer.restoreSource(
+            preferences,
+            // KMK -->
+            allowPrivatePreferences = allowPrivatePreferences,
+            // KMK <--
+        )
 
         restoreProgress += 1
         with(notifier) {

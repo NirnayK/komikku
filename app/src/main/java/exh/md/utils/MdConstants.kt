@@ -4,6 +4,11 @@ package exh.md.utils
 
 import android.util.Base64
 import androidx.core.net.toUri
+import eu.kanade.domain.track.service.TrackPreferences
+import eu.kanade.tachiyomi.data.track.TrackerManager
+import eu.kanade.tachiyomi.data.track.mdlist.MdList
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import java.security.MessageDigest
 import kotlin.time.Duration.Companion.minutes
 
@@ -37,7 +42,13 @@ object MdConstants {
         const val scope = "openid offline_access"
         // KMK <--
 
-        fun authUrl(codeVerifier: String): String {
+        fun authUrl(
+            codeVerifier: String,
+            // KMK -->
+            trackPreferences: TrackPreferences = Injekt.get(),
+            mdList: MdList = Injekt.get<TrackerManager>().mdList,
+            // KMK <--
+        ): String {
             val bytes = codeVerifier.toByteArray()
             val messageDigest = MessageDigest.getInstance("SHA-256")
             messageDigest.update(bytes)
@@ -53,6 +64,7 @@ object MdConstants {
                 .appendQueryParameter("code_challenge_method", "S256")
                 // KMK -->
                 .appendQueryParameter("scope", scope)
+                .appendQueryParameter("state", trackPreferences.newOAuthState(mdList))
                 // KMK <--
                 .build().toString()
         }

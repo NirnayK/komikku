@@ -90,11 +90,18 @@ object CbzCrypto {
             output.write(cipher.iv)
             ByteArrayInputStream(password).use { input ->
                 val buffer = ByteArray(BufferSize)
-                while (input.available() > BufferSize) {
-                    input.read(buffer)
-                    output.write(cipher.update(buffer))
+                // KMK -->
+                try {
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        cipher.update(buffer, 0, read)?.let(output::write)
+                    }
+                    cipher.doFinal()?.let(output::write)
+                } finally {
+                    buffer.fill(0)
                 }
-                output.write(cipher.doFinal(input.readBytes()))
+                // KMK <--
             }
         }
         return Base64.encodeToString(outputStream.toByteArray(), Base64.DEFAULT)
@@ -104,18 +111,32 @@ object CbzCrypto {
         val inputStream = Base64.decode(encryptedPassword, Base64.DEFAULT).inputStream()
         return inputStream.use { input ->
             val iv = ByteArray(IvSize)
-            input.read(iv)
+            // KMK -->
+            var ivRead = 0
+            while (ivRead < IvSize) {
+                val read = input.read(iv, ivRead, IvSize - ivRead)
+                if (read == -1) break
+                ivRead += read
+            }
+            check(ivRead == IvSize) { "Encrypted password data is truncated or corrupted" }
+            // KMK <--
             val cipher = getDecryptCipher(iv, alias)
             ByteArrayOutputStreamPassword().use { output ->
                 val buffer = ByteArray(BufferSize)
-                while (inputStream.available() > BufferSize) {
-                    inputStream.read(buffer)
-                    output.write(cipher.update(buffer))
-                }
-                output.write(cipher.doFinal(inputStream.readBytes()))
-                output.toByteArray().also {
+                // KMK -->
+                try {
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        cipher.update(buffer, 0, read)?.let(output::write)
+                    }
+                    cipher.doFinal()?.let(output::write)
+                    output.toByteArray()
+                } finally {
+                    buffer.fill(0)
                     output.clear()
                 }
+                // KMK <--
             }
         }
     }
@@ -126,7 +147,14 @@ object CbzCrypto {
     }
 
     fun encryptCbz(password: String): String {
-        return encrypt(password.toByteArray(), encryptionCipherCbz)
+        // KMK -->
+        val bytes = password.toByteArray()
+        return try {
+            encrypt(bytes, encryptionCipherCbz)
+        } finally {
+            bytes.fill(0)
+        }
+        // KMK <--
     }
 
     fun getDecryptedPasswordCbz(): ByteArray {
@@ -175,7 +203,10 @@ object CbzCrypto {
     fun createComicInfoPadding(): String? {
         return if (getPasswordProtectDlPref()) {
             val charPool: List<Char> = ('a'..'z') + ('A'..'Z') + ('0'..'9')
-            List(SecureRandom().nextInt(100) + 42) { charPool.random() }.joinToString("")
+            // KMK -->
+            val random = SecureRandom()
+            List(random.nextInt(100) + 42) { charPool[random.nextInt(charPool.size)] }.joinToString("")
+            // KMK <--
         } else {
             null
         }

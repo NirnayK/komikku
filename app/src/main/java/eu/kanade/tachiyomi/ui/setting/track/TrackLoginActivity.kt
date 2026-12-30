@@ -2,7 +2,10 @@ package eu.kanade.tachiyomi.ui.setting.track
 
 import android.net.Uri
 import androidx.lifecycle.lifecycleScope
+import eu.kanade.tachiyomi.data.track.Tracker
 import kotlinx.coroutines.launch
+import logcat.LogPriority
+import tachiyomi.core.common.util.system.logcat
 
 class TrackLoginActivity : BaseOAuthLoginActivity() {
 
@@ -22,47 +25,52 @@ class TrackLoginActivity : BaseOAuthLoginActivity() {
 
         lifecycleScope.launch {
             try {
+                // KMK -->
+                val state = data["state"]
                 when (uri.host) {
-                    "anilist-auth" -> handleAniList(data["access_token"])
-                    "bangumi-auth" -> handleBangumi(data["code"])
-                    "myanimelist-auth" -> handleMyAnimeList(data["code"])
-                    "shikimori-auth" -> handleShikimori(data["code"])
+                    "anilist-auth" -> if (verifyState(trackerManager.aniList, state)) handleAniList(data["access_token"])
+                    "bangumi-auth" -> if (verifyState(trackerManager.bangumi, state)) handleBangumi(data["code"])
+                    "myanimelist-auth" -> if (verifyState(trackerManager.myAnimeList, state)) handleMyAnimeList(data["code"])
+                    "shikimori-auth" -> if (verifyState(trackerManager.shikimori, state)) handleShikimori(data["code"])
                 }
+                // KMK <--
             } finally {
                 returnToSettings()
             }
         }
     }
 
+    // KMK -->
+    private fun verifyState(tracker: Tracker, returnedState: String?): Boolean {
+        val valid = trackPreferences.consumeOAuthState(tracker, returnedState)
+        if (!valid) {
+            logcat(LogPriority.WARN) { "Rejected OAuth callback for ${tracker.name}: invalid or missing state" }
+        }
+        return valid
+    }
+
     private suspend fun handleAniList(accessToken: String?) {
-        if (accessToken != null) {
+        if (!accessToken.isNullOrBlank()) {
             trackerManager.aniList.login(accessToken)
-        } else {
-            trackerManager.aniList.logout()
         }
     }
 
     private suspend fun handleBangumi(code: String?) {
-        if (code != null) {
+        if (!code.isNullOrBlank()) {
             trackerManager.bangumi.login(code)
-        } else {
-            trackerManager.bangumi.logout()
         }
     }
 
     private suspend fun handleMyAnimeList(code: String?) {
-        if (code != null) {
+        if (!code.isNullOrBlank()) {
             trackerManager.myAnimeList.login(code)
-        } else {
-            trackerManager.myAnimeList.logout()
         }
     }
 
     private suspend fun handleShikimori(code: String?) {
-        if (code != null) {
+        if (!code.isNullOrBlank()) {
             trackerManager.shikimori.login(code)
-        } else {
-            trackerManager.shikimori.logout()
         }
     }
+    // KMK <--
 }

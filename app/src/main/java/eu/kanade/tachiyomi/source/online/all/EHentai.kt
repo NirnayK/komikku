@@ -967,39 +967,45 @@ class EHentai(
         network.client.newBuilder()
             // .cookieJar(CookieJar.NO_COOKIES)
             // KMK -->
-            .addNetworkInterceptor { chain ->
-                // Keep only Cloudflare cookies from incoming cookies
-                val cfCookies = chain.request().header("Cookie")?.split("; ")
-                    ?.filter {
-                        // Only accept cookie in form of name=value
-                        if (!it.contains("=")) return@filter false
-                        val name = it.substringBefore("=").trim().lowercase()
-                        // KMK <--
-                        name.startsWith("cf") || name.startsWith("_cf") || name.startsWith("__cf")
-                    }
-                    // KMK -->
-                    ?.associate { it.substringBefore("=").trim() to it.substringAfter("=").trim() }
-                val newCookies = cookiesHeader(cfCookies ?: emptyMap())
-                xLogI("Overwritten Cookie: $newCookies")
-                // KMK <--
+            .addInterceptor(ThumbnailPreviewInterceptor())
+            .addInterceptor { chain ->
+                val request = chain.request()
+                val host = request.url.host.lowercase()
+                val isAllowedHost = request.url.isHttps && host in ALLOWED_COOKIE_HOSTS
+                if (!isAllowedHost) {
+                    return@addInterceptor chain.proceed(
+                        request.newBuilder()
+                            .removeHeader("Cookie")
+                            .build(),
+                    )
+                }
 
-                val newReq =
-                    chain
-                        .request()
-                        .newBuilder()
-                        .removeHeader("Cookie")
-                        // KMK -->
-                        .apply {
-                            if (newCookies.isNotBlank()) {
-                                addHeader("Cookie", newCookies)
-                            }
+                // Keep only Cloudflare cookies from incoming header and CookieJar
+                val headerCfCookies = request.header("Cookie")?.split(";")
+                    ?.filter { it.contains("=") }
+                    ?.associate { it.substringBefore("=").trim() to it.substringAfter("=").trim() }
+                    ?.filterKeys { isCloudflareCookie(it) }
+                    .orEmpty()
+                val jarCfCookies = network.cookieJar.get(request.url)
+                    .filter { isCloudflareCookie(it.name) }
+                    .associate { it.name to it.value }
+                val cfCookies = headerCfCookies + jarCfCookies
+                val newCookiesMap = rawCookies(spPref().get()) + cfCookies
+                val newCookies = buildCookies(newCookiesMap)
+                xLogI("Overwritten Cookie (${newCookiesMap.size} cookies: ${newCookiesMap.keys.joinToString()})")
+
+                val newReq = request.newBuilder()
+                    .removeHeader("Cookie")
+                    .apply {
+                        if (newCookies.isNotBlank()) {
+                            addHeader("Cookie", newCookies)
                         }
-                        // KMK <--
-                        .build()
+                    }
+                    .build()
 
                 chain.proceed(newReq)
             }
-            .addInterceptor(ThumbnailPreviewInterceptor())
+            // KMK <--
             .build()
 
     // Filters
@@ -1446,6 +1452,18 @@ class EHentai(
         }
 
         // KMK -->
+        private val ALLOWED_COOKIE_HOSTS = setOf(
+            "e-hentai.org",
+            "g.e-hentai.org",
+            "exhentai.org",
+            "forums.e-hentai.org",
+        )
+
+        private fun isCloudflareCookie(name: String): Boolean {
+            val lower = name.trim().lowercase()
+            return lower.startsWith("cf") || lower.startsWith("_cf") || lower.startsWith("__cf")
+        }
+
         val languageMapping = mapOf(
             "ja" to "japanese",
             "en" to "english",

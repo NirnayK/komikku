@@ -21,10 +21,13 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.tachiyomi.R
+import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.source.online.UrlImportableSource
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
+import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegate
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
+import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.isAuthenticationSupported
 import eu.kanade.tachiyomi.util.view.setComposeContent
 import exh.GalleryAddEvent
 import exh.GalleryAdder
@@ -51,6 +54,10 @@ class InterceptActivity : BaseActivity() {
 
     private val status: MutableStateFlow<InterceptResult> = MutableStateFlow(InterceptResult.Idle)
 
+    // KMK -->
+    private var linkProcessingStarted = false
+    // KMK <--
+
     override fun onCreate(savedInstanceState: Bundle?) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(
@@ -68,8 +75,27 @@ class InterceptActivity : BaseActivity() {
             InterceptActivityContent(status.collectAsState().value)
         }
 
+        // KMK -->
+        maybeProcessLink()
+        // KMK <--
+    }
+
+    // KMK -->
+    override fun onResume() {
+        super.onResume()
+        maybeProcessLink()
+    }
+
+    private fun maybeProcessLink() {
+        if (linkProcessingStarted) return
+        val isLocked = Injekt.get<SecurityPreferences>().useAuthenticator.get() &&
+            isAuthenticationSupported() &&
+            SecureActivityDelegate.requireUnlock
+        if (isLocked) return
+        linkProcessingStarted = true
         processLink()
     }
+    // KMK <--
 
     @Composable
     private fun InterceptActivityContent(status: InterceptResult) {
@@ -112,10 +138,16 @@ class InterceptActivity : BaseActivity() {
 
     private fun processLink() {
         if (Intent.ACTION_VIEW == intent.action) {
+            // KMK -->
+            val dataString = intent.dataString ?: run {
+                finish()
+                return
+            }
+            // KMK <--
             lifecycleScope.launchIO {
                 // wait for sources to load
                 Injekt.get<SourceManager>().isInitialized.first { it }
-                loadGallery(intent.dataString!!)
+                loadGallery(dataString)
             }
         }
     }

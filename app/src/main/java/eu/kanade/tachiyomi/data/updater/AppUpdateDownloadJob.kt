@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -38,6 +39,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.internal.http2.ErrorCode
 import okhttp3.internal.http2.StreamResetException
 import tachiyomi.core.common.i18n.stringResource
@@ -50,6 +52,7 @@ import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
 import java.io.File
 import java.lang.ref.WeakReference
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -95,9 +98,11 @@ class AppUpdateDownloadJob(private val context: Context, workerParams: WorkerPar
         val url = inputData.getString(EXTRA_DOWNLOAD_URL)
         val title = inputData.getString(EXTRA_DOWNLOAD_TITLE) ?: context.stringResource(MR.strings.app_name)
 
-        if (url.isNullOrEmpty()) {
+        // KMK -->
+        if (url.isNullOrEmpty() || !isAllowedDownloadUrl(url)) {
             return Result.failure()
         }
+        // KMK <--
 
         setForegroundSafely()
         // KMK -->
@@ -364,9 +369,60 @@ class AppUpdateDownloadJob(private val context: Context, workerParams: WorkerPar
         }
 
         // KMK -->
+        private val ALLOWED_DOWNLOAD_HOSTS = setOf(
+            "github.com",
+            "objects.githubusercontent.com",
+        )
+
+        private fun isAllowedDownloadUrl(url: String): Boolean {
+            val parsed = url.toHttpUrlOrNull() ?: return false
+            return parsed.isHttps && parsed.host.lowercase() in ALLOWED_DOWNLOAD_HOSTS
+        }
+
         /** The file the update APK is downloaded to, see [downloadApk]. */
-        private fun updateApk(context: Context) = UpdateApkFile(context.externalCacheDir) { apk ->
-            context.packageManager.getPackageArchiveInfo(apk.path, 0) != null
+        private fun updateApk(context: Context) = UpdateApkFile(context.cacheDir) { apk ->
+            isValidAndMatchingApk(context, apk)
+        }
+
+        private fun isValidAndMatchingApk(context: Context, apk: File): Boolean {
+            val pm = context.packageManager
+            return try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val flags = PackageManager.GET_SIGNING_CERTIFICATES
+                    val archiveInfo = pm.getPackageArchiveInfo(apk.path, flags) ?: return false
+                    if (archiveInfo.packageName != context.packageName) return false
+                    val installedInfo = pm.getPackageInfo(context.packageName, flags)
+                    val archiveSigning = archiveInfo.signingInfo ?: return false
+                    val installedSigning = installedInfo.signingInfo ?: return false
+                    val archiveSigners = archiveSigning.apkContentsSigners?.map(::sha256Hex)?.toSet().orEmpty()
+                    val installedSigners = installedSigning.apkContentsSigners?.map(::sha256Hex)?.toSet().orEmpty()
+                    if (archiveSigners.isEmpty() || installedSigners.isEmpty()) return false
+                    val archiveHistory = archiveSigning.signingCertificateHistory?.map(::sha256Hex)?.toSet().orEmpty()
+                    archiveSigners == installedSigners || archiveHistory.containsAll(installedSigners)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val flags = PackageManager.GET_SIGNATURES
+                    val archiveInfo = pm.getPackageArchiveInfo(apk.path, flags) ?: return false
+                    if (archiveInfo.packageName != context.packageName) return false
+                    val installedInfo = pm.getPackageInfo(context.packageName, flags)
+
+                    @Suppress("DEPRECATION")
+                    val archiveSigners = archiveInfo.signatures?.map(::sha256Hex)?.toSet().orEmpty()
+
+                    @Suppress("DEPRECATION")
+                    val installedSigners = installedInfo.signatures?.map(::sha256Hex)?.toSet().orEmpty()
+                    archiveSigners.isNotEmpty() && archiveSigners == installedSigners
+                }
+            } catch (e: Exception) {
+                xLogE("Failed to verify update APK signature", e)
+                false
+            }
+        }
+
+        private fun sha256Hex(signature: android.content.pm.Signature): String {
+            return MessageDigest.getInstance("SHA-256")
+                .digest(signature.toByteArray())
+                .joinToString("") { "%02x".format(it) }
         }
 
         /** Deletes the downloaded APK and the record of its URL. */

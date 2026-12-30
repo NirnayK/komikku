@@ -11,7 +11,12 @@ class SyncPreferences(
     private val preferenceStore: PreferenceStore,
 ) {
     val clientHost: Preference<String> = preferenceStore.getString("connection_sync_client_host", "https://sync.tachiyomi.org")
-    val clientAPIKey: Preference<String> = preferenceStore.getString("connection_sync_client_api_key", "")
+    // KMK -->
+    val clientAPIKey: Preference<String> = preferenceStore.getString(
+        Preference.appStateKey(LEGACY_CLIENT_API_KEY),
+        "",
+    )
+    // KMK <--
     val lastSyncTimestamp: Preference<Long> = preferenceStore.getLong(Preference.appStateKey("last_sync_timestamp"), 0L)
 
     val lastSyncEtag: Preference<String> = preferenceStore.getString("sync_etag", "")
@@ -21,8 +26,14 @@ class SyncPreferences(
 
     // KMK -->
     val webDavUrl: Preference<String> = preferenceStore.getString("connection_webdav_url", "")
-    val webDavUsername: Preference<String> = preferenceStore.getString("connection_webdav_username", "")
-    val webDavPassword: Preference<String> = preferenceStore.getString("connection_webdav_password", "")
+    val webDavUsername: Preference<String> = preferenceStore.getString(
+        Preference.appStateKey(LEGACY_WEBDAV_USERNAME_KEY),
+        "",
+    )
+    val webDavPassword: Preference<String> = preferenceStore.getString(
+        Preference.appStateKey(LEGACY_WEBDAV_PASSWORD_KEY),
+        "",
+    )
     val webDavFolder: Preference<String> = preferenceStore.getString("connection_webdav_folder", "komikku")
     // KMK <--
 
@@ -35,6 +46,24 @@ class SyncPreferences(
         Preference.appStateKey("connection_google_drive_refresh_token"),
         "",
     )
+
+    // KMK -->
+    init {
+        migrateLegacyCredentialKey(LEGACY_CLIENT_API_KEY, clientAPIKey)
+        migrateLegacyCredentialKey(LEGACY_WEBDAV_USERNAME_KEY, webDavUsername)
+        migrateLegacyCredentialKey(LEGACY_WEBDAV_PASSWORD_KEY, webDavPassword)
+    }
+
+    private fun migrateLegacyCredentialKey(legacyKey: String, target: Preference<String>) {
+        val legacyPref = preferenceStore.getString(legacyKey, "")
+        if (legacyPref.isSet()) {
+            if (!target.isSet()) {
+                target.set(legacyPref.get())
+            }
+            legacyPref.delete()
+        }
+    }
+    // KMK <--
 
     fun uniqueDeviceID(): String {
         val uniqueIDPreference = preferenceStore.getString(Preference.appStateKey("unique_device_id"), "")
@@ -63,7 +92,9 @@ class SyncPreferences(
             appSettings = preferenceStore.getBoolean("sync_appSettings", true).get(),
             extensionStores = preferenceStore.getBoolean("sync_extensionStores", true).get(),
             sourceSettings = preferenceStore.getBoolean("sync_sourceSettings", true).get(),
-            privateSettings = preferenceStore.getBoolean("sync_privateSettings", true).get(),
+            // KMK -->
+            privateSettings = preferenceStore.getBoolean("sync_privateSettings", false).get(),
+            // KMK <--
 
             // SY -->
             customInfo = preferenceStore.getBoolean("sync_customInfo", true).get(),
@@ -82,7 +113,9 @@ class SyncPreferences(
         preferenceStore.getBoolean("sync_appSettings", true).set(syncSettings.appSettings)
         preferenceStore.getBoolean("sync_extensionStores", true).set(syncSettings.extensionStores)
         preferenceStore.getBoolean("sync_sourceSettings", true).set(syncSettings.sourceSettings)
-        preferenceStore.getBoolean("sync_privateSettings", true).set(syncSettings.privateSettings)
+        // KMK -->
+        preferenceStore.getBoolean("sync_privateSettings", false).set(syncSettings.privateSettings)
+        // KMK <--
 
         // SY -->
         preferenceStore.getBoolean("sync_customInfo", true).set(syncSettings.customInfo)
@@ -116,5 +149,11 @@ class SyncPreferences(
         Preference.appStateKey("pref_show_syncing_progress_banner_key"),
         true,
     )
+
+    companion object {
+        const val LEGACY_CLIENT_API_KEY = "connection_sync_client_api_key"
+        const val LEGACY_WEBDAV_USERNAME_KEY = "connection_webdav_username"
+        const val LEGACY_WEBDAV_PASSWORD_KEY = "connection_webdav_password"
+    }
     // KMK <--
 }

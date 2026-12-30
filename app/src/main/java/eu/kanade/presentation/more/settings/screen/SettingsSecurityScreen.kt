@@ -1,5 +1,6 @@
 package eu.kanade.presentation.more.settings.screen
 
+import android.content.Context
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,6 +53,8 @@ import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.isAuthenticationSupport
 import eu.kanade.tachiyomi.util.system.telemetryIncluded
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import mihon.core.archive.CbzCrypto
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
@@ -130,6 +133,17 @@ object SettingsSecurityScreen : SearchableSettings {
                 Preference.PreferenceItem.SwitchPreference(
                     preference = securityPreferences.hideNotificationContent,
                     title = stringResource(MR.strings.hide_notification_content),
+                    // KMK -->
+                    onValueChanged = {
+                        if (useAuth) {
+                            (context as FragmentActivity).authenticate(
+                                title = context.stringResource(MR.strings.hide_notification_content),
+                            )
+                        } else {
+                            true
+                        }
+                    },
+                    // KMK <--
                 ),
                 Preference.PreferenceItem.ListPreference(
                     preference = securityPreferences.secureScreen,
@@ -137,6 +151,17 @@ object SettingsSecurityScreen : SearchableSettings {
                         .associateWith { stringResource(it.titleRes) }
                         .toImmutableMap(),
                     title = stringResource(MR.strings.secure_screen),
+                    // KMK -->
+                    onValueChanged = {
+                        if (useAuth) {
+                            (context as FragmentActivity).authenticate(
+                                title = context.stringResource(MR.strings.secure_screen),
+                            )
+                        } else {
+                            true
+                        }
+                    },
+                    // KMK <--
                 ),
                 // SY -->
                 Preference.PreferenceItem.SwitchPreference(
@@ -170,7 +195,16 @@ object SettingsSecurityScreen : SearchableSettings {
                     Preference.PreferenceItem.TextPreference(
                         title = stringResource(SYMR.strings.set_cbz_zip_password),
                         onClick = {
-                            dialogOpen = true
+                            // KMK -->
+                            requireAuthIfEnabled(
+                                context = context,
+                                scope = scope,
+                                useAuth = useAuth,
+                                title = context.stringResource(SYMR.strings.set_cbz_zip_password),
+                            ) {
+                                dialogOpen = true
+                            }
+                            // KMK <--
                         },
                     )
                 },
@@ -178,8 +212,17 @@ object SettingsSecurityScreen : SearchableSettings {
                     title = stringResource(SYMR.strings.delete_cbz_archive_password),
                     enabled = isCbzPasswordSet,
                     onClick = {
-                        CbzCrypto.deleteKeyCbz()
-                        securityPreferences.cbzPassword.set("")
+                        // KMK -->
+                        requireAuthIfEnabled(
+                            context = context,
+                            scope = scope,
+                            useAuth = useAuth,
+                            title = context.stringResource(SYMR.strings.delete_cbz_archive_password),
+                        ) {
+                            CbzCrypto.deleteKeyCbz()
+                            securityPreferences.cbzPassword.set("")
+                        }
+                        // KMK <--
                     },
                 ),
                 run {
@@ -194,7 +237,16 @@ object SettingsSecurityScreen : SearchableSettings {
                         ),
                         enabled = useAuth,
                         onClick = {
-                            navigator.push(BiometricTimesScreen())
+                            // KMK -->
+                            requireAuthIfEnabled(
+                                context = context,
+                                scope = scope,
+                                useAuth = useAuth,
+                                title = context.stringResource(SYMR.strings.action_edit_biometric_lock_times),
+                            ) {
+                                navigator.push(BiometricTimesScreen())
+                            }
+                            // KMK <--
                         },
                     )
                 },
@@ -207,7 +259,11 @@ object SettingsSecurityScreen : SearchableSettings {
                             initialSelection = selection,
                             onDaysSelected = {
                                 dialogOpen = false
-                                securityPreferences.authenticatorDays.set(it)
+                                // KMK -->
+                                if (it != 0) {
+                                    securityPreferences.authenticatorDays.set(it)
+                                }
+                                // KMK <--
                             },
                         )
                     }
@@ -215,7 +271,18 @@ object SettingsSecurityScreen : SearchableSettings {
                         title = stringResource(SYMR.strings.biometric_lock_days),
                         subtitle = stringResource(SYMR.strings.biometric_lock_days_summary),
                         enabled = useAuth,
-                        onClick = { dialogOpen = true },
+                        onClick = {
+                            // KMK -->
+                            requireAuthIfEnabled(
+                                context = context,
+                                scope = scope,
+                                useAuth = useAuth,
+                                title = context.stringResource(SYMR.strings.biometric_lock_days),
+                            ) {
+                                dialogOpen = true
+                            }
+                            // KMK <--
+                        },
                     )
                 },
                 // SY <--
@@ -308,6 +375,9 @@ object SettingsSecurityScreen : SearchableSettings {
             ),
             confirmButton = {
                 TextButton(
+                    // KMK -->
+                    enabled = selected.isNotEmpty(),
+                    // KMK <--
                     onClick = {
                         onDaysSelected(
                             selected.fold(0) { i, day ->
@@ -422,3 +492,23 @@ private val LockAfterValues = persistentListOf(
     10,
     -1, // Never
 )
+
+// KMK -->
+private fun requireAuthIfEnabled(
+    context: Context,
+    scope: CoroutineScope,
+    useAuth: Boolean,
+    title: String,
+    action: () -> Unit,
+) {
+    if (!useAuth || !context.isAuthenticationSupported()) {
+        action()
+        return
+    }
+    scope.launch {
+        if ((context as FragmentActivity).authenticate(title = title)) {
+            action()
+        }
+    }
+}
+// KMK <--

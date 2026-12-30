@@ -39,12 +39,21 @@ class MyAnimeListLoginTest {
     private val authExpiredPreference = InMemoryPreference("pref_tracker_auth_expired_1", null, false)
     private val tokenPreference = InMemoryPreference("track_token_1", null, "")
     private val codeVerifierPreference = InMemoryPreference("track_pkce_code_verifier_1", null, "")
+    // KMK -->
+    private val oauthStatePreference = InMemoryPreference("track_oauth_state_1", null, "")
+    // KMK <--
     private val trackPreferences = mockk<TrackPreferences> {
         every { trackUsername(any()) } returns usernamePreference
         every { trackPassword(any()) } returns passwordPreference
         every { trackAuthExpired(any()) } returns authExpiredPreference
         every { trackToken(any()) } returns tokenPreference
         every { trackPkceCodeVerifier(any()) } returns codeVerifierPreference
+        // KMK -->
+        every { trackOAuthState(any()) } returns oauthStatePreference
+        every { newOAuthState(any()) } answers {
+            "test-oauth-state-${System.nanoTime()}".also { oauthStatePreference.set(it) }
+        }
+        // KMK <--
         every { setCredentials(any(), any(), any()) } answers {
             usernamePreference.set(secondArg())
             passwordPreference.set(thirdArg())
@@ -111,7 +120,11 @@ class MyAnimeListLoginTest {
         first.parameters["code_challenge"] shouldNotBe second.parameters["code_challenge"]
         // MAL only supports plain PKCE: the challenge is the stored verifier itself, with no method.
         second.parameters["code_challenge"] shouldBe codeVerifierPreference.get()
-        second.parameters.keys shouldBe setOf("client_id", "code_challenge", "response_type")
+        // KMK -->
+        first.parameters["state"] shouldNotBe second.parameters["state"]
+        second.parameters["state"] shouldBe oauthStatePreference.get()
+        second.parameters.keys shouldBe setOf("client_id", "code_challenge", "response_type", "state")
+        // KMK <--
 
         runBlocking { tracker.login("auth-code") }
 

@@ -38,6 +38,10 @@ class KavitaApi(private val client: OkHttpClient, interceptor: KavitaInterceptor
      * Saves the token in the var jwtToken
      */
     fun getNewToken(apiUrl: String, apiKey: String): String? {
+        // KMK -->
+        // Standard Kavita servers expect `apiKey` as a query parameter on `/Plugin/authenticate`;
+        // NetworkHelper and EHNetworkLogging both redact `apiKey` from logs.
+        // KMK <--
         val request = POST(
             "$apiUrl/Plugin/authenticate?apiKey=$apiKey&pluginName=Tachiyomi-Kavita",
             body = "{}".toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()),

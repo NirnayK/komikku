@@ -20,6 +20,7 @@ import eu.kanade.tachiyomi.util.system.toast
 import exh.log.xLogE
 import logcat.LogPriority
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
@@ -265,6 +266,11 @@ class CloudflareInterceptor(
         var webview: WebView? = null
         var listenerScriptHandler: ScriptHandler? = null
         val useIsolatedWorld = WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD)
+        // KMK -->
+        val useWebMessageListener = !useIsolatedWorld &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+        var usedUnscopedBridge = false
+        // KMK <--
 
         var challengeFound = false
         var cloudflareBypassed = false
@@ -334,7 +340,17 @@ class CloudflareInterceptor(
                     origins,
                     world,
                 )
+            } else if (/* KMK --> */ useWebMessageListener /* KMK <-- */) {
+                // KMK -->
+                val origins = setOf(originalRequest.url.origin())
+                WebViewCompat.addWebMessageListener(webview, "mihon", origins) { _, message, _, isMainFrame, _ ->
+                    if (isMainFrame) message.data?.let(::onChallengeEvent)
+                }
+                // KMK <--
             } else {
+                // KMK -->
+                usedUnscopedBridge = true
+                // KMK <--
                 webview.addJavascriptInterface(
                     object {
                         @Suppress("unused")
@@ -343,7 +359,11 @@ class CloudflareInterceptor(
                             // KMK -->
                             // WebView calls this on its JavaBridge thread: handle the event on the main thread, as
                             // the isolated-world listener does, so onPageFinished sees what it sets
-                            executor.execute { onChallengeEvent(event) }
+                            executor.execute {
+                                if (webview?.url?.toHttpUrlOrNull()?.origin() == originalRequest.url.origin()) {
+                                    onChallengeEvent(event)
+                                }
+                            }
                             // KMK <--
                         }
                     },
@@ -352,6 +372,16 @@ class CloudflareInterceptor(
             }
 
             webview.webViewClient = object : WebViewClient() {
+                // KMK -->
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                ): Boolean {
+                    val scheme = request?.url?.scheme?.lowercase() ?: return true
+                    return scheme != "http" && scheme != "https" && scheme != "about"
+                }
+                // KMK <--
+
                 override fun onPageFinished(view: WebView, url: String) {
                     if (!challengeFailed && isCleared(originalRequest.url, originalClearance)) {
                         cloudflareBypassed = true
@@ -387,8 +417,10 @@ class CloudflareInterceptor(
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                     // Not handling it kills the app, failing the bypass is enough
                     logcat(LogPriority.ERROR) {
+                        // KMK -->
                         "WebView renderer gone during Cloudflare bypass: crashed=${detail.didCrash()}, " +
-                            "priority=${detail.rendererPriorityAtExit()}, url=$origRequestUrl"
+                            "priority=${detail.rendererPriorityAtExit()}, host=${originalRequest.url.host}"
+                        // KMK <--
                     }
                     isRenderProcessGone = true
                     latch.countDown()
@@ -435,6 +467,10 @@ class CloudflareInterceptor(
                             WebViewCompat.getExecutionWorld(this, "mihon"),
                             "mihon",
                         )
+                    } else if (/* KMK --> */ useWebMessageListener /* KMK <-- */) {
+                        // KMK -->
+                        WebViewCompat.removeWebMessageListener(this, "mihon")
+                        // KMK <--
                     } else {
                         removeJavascriptInterface("mihon")
                     }
@@ -454,11 +490,14 @@ class CloudflareInterceptor(
         if (!cloudflareBypassed) {
             // KMK -->
             // The WebView screen may have earned a clearance meanwhile: retry with it rather than remove it
-            if (!challengeFailed && isCleared(originalRequest.url, originalClearance)) return
+            if ((!challengeFailed || usedUnscopedBridge) && isCleared(originalRequest.url, originalClearance)) return
+            // A clearance from a failed challenge would only be rejected again, unless the failure came from an
+            // unscoped legacy JS bridge where a subframe/redirect could have spoofed "fail".
+            if (!usedUnscopedBridge || !challengeFailed) {
+                cookieManager.remove(originalRequest.url, COOKIE_NAMES, 0)
+            }
+            throw CloudflareBypassException(isRejected = isInteractive || (challengeFailed && !usedUnscopedBridge))
             // KMK <--
-            // A clearance from a failed challenge would only be rejected again
-            cookieManager.remove(originalRequest.url, COOKIE_NAMES, 0)
-            throw CloudflareBypassException(/* KMK --> */ isRejected = isInteractive || challengeFailed /* KMK <-- */)
         }
     }
 }

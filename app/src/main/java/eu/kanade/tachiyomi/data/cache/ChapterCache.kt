@@ -40,9 +40,12 @@ class ChapterCache(
 ) {
 
     // --> EH
-    private val scope = CoroutineScope(Job() + Dispatchers.Main)
+    private val scope = CoroutineScope(Job() + /* KMK --> */ Dispatchers.IO /* KMK <-- */)
 
     /** Cache class used for cache management.  */
+    // KMK -->
+    @Volatile
+    // KMK <--
     private var diskCache = setupDiskCache(readerPreferences.cacheSize.get().toLong())
 
     init {

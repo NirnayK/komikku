@@ -11,7 +11,9 @@ class UniFileTempFileManager(
     private val context: Context,
 ) {
 
-    private val dir = File(context.externalCacheDir, "tmp")
+    // KMK -->
+    private val dir = File(context.cacheDir, "tmp")
+    // KMK <--
 
     fun createTempFile(file: UniFile): File {
         dir.mkdirs()
@@ -24,7 +26,13 @@ class UniFileTempFileManager(
         )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            FileUtils.copy(inputStream, tempFile.outputStream())
+            // KMK -->
+            inputStream.use { input ->
+                tempFile.outputStream().use { output ->
+                    FileUtils.copy(input, output)
+                }
+            }
+            // KMK <--
         } else {
             BufferedOutputStream(tempFile.outputStream()).use { tmpOut ->
                 inputStream.use { input ->
