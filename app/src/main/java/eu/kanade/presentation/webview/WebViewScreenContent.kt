@@ -2,6 +2,7 @@ package eu.kanade.presentation.webview
 
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Message
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
@@ -116,7 +117,9 @@ fun WebViewScreenContent(
         onDispose { isActive = false }
     }
 
-    val headersHost = remember { url.toUri().host }
+    // KMK -->
+    val headersOrigin = remember { url.toUri().originKey() }
+    // KMK <--
 
     // KMK -->
     // A Cloudflare clearance only works from the address it was earned from, so the WebView has to use OkHttp's
@@ -161,21 +164,20 @@ fun WebViewScreenContent(
                 view: WebView?,
                 request: WebResourceRequest?,
             ): Boolean {
-                val url = request?.url?.toString() ?: return false
+                // KMK -->
+                val requestUri = request?.url ?: return true
+                val scheme = requestUri.scheme?.lowercase()
+                if (scheme != "http" && scheme != "https") return true
+                val url = requestUri.toString()
 
-                // Ignore intents urls
-                if (url.startsWith("intent://")) return true
+                // Only send source headers to the exact initial origin (scheme + host + port)
+                if (headersOrigin == null || requestUri.originKey() != headersOrigin) return false
 
-                // Only send source headers to the source itself
-                if (/* KMK --> */!request.url.host.equals(headersHost, ignoreCase = true)/* KMK <-- */) return false
-
-                // Only open valid web urls
-                if (url.startsWith("http") || url.startsWith("https")) {
-                    if (url != view?.url) {
-                        view?.loadUrl(url, headers)
-                        return true
-                    }
+                if (url != view?.url) {
+                    view?.loadUrl(url, headers)
+                    return true
                 }
+                // KMK <--
 
                 return false
             }
@@ -427,3 +429,20 @@ fun WebViewScreenContent(
         }
     }
 }
+
+// KMK -->
+private fun Uri.originKey(): Triple<String, String, Int>? {
+    val s = scheme?.lowercase() ?: return null
+    val h = host?.lowercase() ?: return null
+    val p = if (port != -1) {
+        port
+    } else {
+        when (s) {
+            "https" -> 443
+            "http" -> 80
+            else -> return null
+        }
+    }
+    return Triple(s, h, p)
+}
+// KMK <--

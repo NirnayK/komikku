@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.base.delegate
 import android.app.Activity
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
@@ -46,6 +47,10 @@ interface SecureActivityDelegate {
          */
         var requireUnlock = true
 
+        // KMK -->
+        private var lastAppClosedElapsedMs: Long? = null
+        // KMK <--
+
         fun onApplicationStopped() {
             val preferences = Injekt.get<SecurityPreferences>()
             if (!preferences.useAuthenticator.get()) return
@@ -56,6 +61,9 @@ interface SecureActivityDelegate {
                 // Save app close time if lock is delayed
                 if (preferences.lockAppAfter.get() > 0) {
                     preferences.lastAppClosed.set(System.currentTimeMillis())
+                    // KMK -->
+                    lastAppClosedElapsedMs = SystemClock.elapsedRealtime()
+                    // KMK <--
                 }
             }
         }
@@ -105,11 +113,25 @@ interface SecureActivityDelegate {
                     /* SY <-- */ when (val lockDelay = preferences.lockAppAfter.get()) {
                         -1 -> false // Never
                         0 -> true // Always
-                        else -> lastClosedPref.get() + lockDelay * 60_000 <= System.currentTimeMillis()
+                        else -> {
+                            // KMK -->
+                            val thresholdMs = lockDelay * 60_000L
+                            val lastElapsed = lastAppClosedElapsedMs
+                            if (lastElapsed != null) {
+                                val elapsed = SystemClock.elapsedRealtime() - lastElapsed
+                                elapsed < 0L || elapsed >= thresholdMs
+                            } else {
+                                lastClosedPref.get() + thresholdMs <= System.currentTimeMillis()
+                            }
+                            // KMK <--
+                        }
                     }
             }
 
             lastClosedPref.delete()
+            // KMK -->
+            lastAppClosedElapsedMs = null
+            // KMK <--
         }
 
         fun unlock() {

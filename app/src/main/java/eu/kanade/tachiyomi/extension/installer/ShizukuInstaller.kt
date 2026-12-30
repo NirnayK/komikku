@@ -24,12 +24,19 @@ import mihon.app.shizuku.ShellInterface
 import rikka.shizuku.Shizuku
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
+import java.security.MessageDigest
+import java.security.SecureRandom
 
 class ShizukuInstaller(private val service: Service) : Installer(service) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var shellInterface: IShellInterface? = null
+
+    // KMK -->
+    @Volatile
+    private var activeInstallToken: String? = null
+    // KMK <--
 
     private val shizukuArgs by lazy {
         Shizuku.UserServiceArgs(
@@ -58,6 +65,20 @@ class ShizukuInstaller(private val service: Service) : Installer(service) {
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            // KMK -->
+            val expectedToken = activeInstallToken ?: return
+            val receivedToken = intent.getStringExtra(EXTRA_INSTALL_TOKEN) ?: return
+            if (!MessageDigest.isEqual(
+                    expectedToken.toByteArray(Charsets.UTF_8),
+                    receivedToken.toByteArray(Charsets.UTF_8),
+                )
+            ) {
+                logcat(LogPriority.WARN) { "Ignoring ACTION_INSTALL_RESULT with mismatched token" }
+                return
+            }
+            activeInstallToken = null
+            // KMK <--
+
             val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, Int.MIN_VALUE)
             val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
             val packageName = intent.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME)
@@ -112,8 +133,14 @@ class ShizukuInstaller(private val service: Service) : Installer(service) {
     override fun processEntry(entry: Entry) {
         super.processEntry(entry)
         try {
+            // KMK -->
+            val token = ByteArray(32).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
+            activeInstallToken = token
+            // KMK <--
             service.contentResolver.openAssetFileDescriptor(entry.uri, "r")?.use {
-                shellInterface?.install(it)
+                // KMK -->
+                shellInterface?.install(it, token)
+                    // KMK <--
                     // KMK -->
                     ?: throw Exception("Shell interface is not available")
                 // KMK <--
@@ -123,6 +150,9 @@ class ShizukuInstaller(private val service: Service) : Installer(service) {
             // KMK <--
             service.contentResolver.delete(entry.uri, null, null)
         } catch (e: Exception) {
+            // KMK -->
+            activeInstallToken = null
+            // KMK <--
             logcat(LogPriority.ERROR, e) { "Failed to install extension ${entry.downloadId} ${entry.uri}" }
             continueQueue(InstallStep.Error)
         }
@@ -173,3 +203,6 @@ class ShizukuInstaller(private val service: Service) : Installer(service) {
 
 private const val SHIZUKU_PERMISSION_REQUEST_CODE = 14045
 const val ACTION_INSTALL_RESULT = "${BuildConfig.APPLICATION_ID}.ACTION_INSTALL_RESULT"
+// KMK -->
+const val EXTRA_INSTALL_TOKEN = "${BuildConfig.APPLICATION_ID}.EXTRA_INSTALL_TOKEN"
+// KMK <--

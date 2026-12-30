@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import androidx.core.content.IntentSanitizer
 import androidx.core.net.toUri
 import eu.kanade.tachiyomi.util.system.getParcelableExtraCompat
 import eu.kanade.tachiyomi.util.system.toast
@@ -20,8 +21,23 @@ class AppUpdateBroadcast : BroadcastReceiver() {
              */
             when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                    // KMK -->
                     val confirmIntent = intent.getParcelableExtraCompat<Intent>(Intent.EXTRA_INTENT)
-                    context.startActivity(confirmIntent?.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        ?.run {
+                            IntentSanitizer.Builder()
+                                .apply {
+                                    action?.let { allowAction(it) }
+                                }
+                                .allowExtra(PackageInstaller.EXTRA_SESSION_ID) { it is Int }
+                                .allowAnyComponent()
+                                .allowPackage { true }
+                                .build()
+                                .sanitizeByFiltering(this)
+                        }
+                    if (confirmIntent != null) {
+                        context.startActivity(confirmIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                    // KMK <--
 
                     appUpdateNotifier.cancelInstallNotification()
                     val uri = intent.getStringExtra(AppUpdateDownloadJob.EXTRA_FILE_URI) ?: return

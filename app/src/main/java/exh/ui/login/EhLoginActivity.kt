@@ -90,8 +90,11 @@ class EhLoginActivity : BaseActivity() {
     }
 
     private fun onPageFinished(view: WebView, url: String, customIgneous: String?) {
-        xLogD(url)
+        // KMK -->
         val parsedUrl = url.toUri()
+        xLogD("EhLogin onPageFinished host=${parsedUrl.host}")
+        if (!parsedUrl.scheme.equals("https", ignoreCase = true)) return
+        // KMK <--
         if (parsedUrl.host.equals("forums.e-hentai.org", ignoreCase = true)) {
             view.evaluateJavascript(
                 """

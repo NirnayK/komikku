@@ -114,6 +114,14 @@ fun EhLoginWebViewScreen(
                 }
 
                 // KMK -->
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: android.webkit.WebResourceRequest?,
+                ): Boolean {
+                    val scheme = request?.url?.scheme?.lowercase() ?: return true
+                    return scheme != "http" && scheme != "https"
+                }
+
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                     // Not handling it kills the app along with the page
                     logcat(LogPriority.ERROR) {

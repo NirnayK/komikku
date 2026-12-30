@@ -53,6 +53,7 @@ import android.os.UserHandle
 import android.util.Log
 import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.extension.installer.ACTION_INSTALL_RESULT
+import eu.kanade.tachiyomi.extension.installer.EXTRA_INSTALL_TOKEN
 import rikka.shizuku.SystemServiceHelper
 import java.io.OutputStream
 import kotlin.system.exitProcess
@@ -66,7 +67,9 @@ class ShellInterface : IShellInterface.Stub() {
     private val packageName = BuildConfig.APPLICATION_ID
 
     @SuppressLint("PrivateApi")
-    override fun install(apk: AssetFileDescriptor) {
+    // KMK -->
+    override fun install(apk: AssetFileDescriptor, token: String) {
+        // KMK <--
         val pmInterface = Class.forName($$"android.content.pm.IPackageManager$Stub")
             .getMethod("asInterface", IBinder::class.java)
             .invoke(null, SystemServiceHelper.getSystemService("package"))
@@ -149,12 +152,16 @@ class ShellInterface : IShellInterface.Stub() {
                 }
             }
 
+        // KMK -->
         val statusIntent = PendingIntent.getBroadcast(
             context,
-            0,
-            Intent(ACTION_INSTALL_RESULT).setPackage(packageName),
-            PendingIntent.FLAG_MUTABLE,
+            sessionId,
+            Intent(ACTION_INSTALL_RESULT)
+                .setPackage(packageName)
+                .putExtra(EXTRA_INSTALL_TOKEN, token),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
         )
+        // KMK <--
 
         if (Build.VERSION.SDK_INT > Build.VERSION_CODES.O) {
             session::class.java.getMethod("commit", IntentSender::class.java, Boolean::class.java)

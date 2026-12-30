@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.net.toUri
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import com.kevinnzou.web.AccompanistWebViewClient
@@ -145,7 +146,13 @@ class DiscordLoginScreen : Screen() {
                 override fun onPageFinished(view: WebView, url: String?) {
                     super.onPageFinished(view, url)
                     url?.let {
-                        if (url.contains("/channels/@me") || url.contains("/app")) {
+                        // KMK -->
+                        val parsedUri = it.toUri()
+                        val isDiscordHttps = parsedUri.scheme.equals("https", ignoreCase = true) &&
+                            parsedUri.host.equals("discord.com", ignoreCase = true)
+                        val path = parsedUri.path.orEmpty()
+                        if (isDiscordHttps && (path.contains("/channels/@me") || path.contains("/app"))) {
+                            // KMK <--
                             // KMK -->
                             scope.launch {
                                 val token = view.awaitDiscordToken() ?: return@launch
@@ -166,13 +173,24 @@ class DiscordLoginScreen : Screen() {
                 override fun shouldOverrideUrlLoading(
                     view: WebView,
                     request: WebResourceRequest,
-                ): Boolean = false
+                ): Boolean {
+                    // KMK -->
+                    val scheme = request.url?.scheme?.lowercase() ?: return true
+                    return scheme != "https"
+                    // KMK <--
+                }
 
                 override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                     super.onPageStarted(view, url, favicon)
                     url?.let {
                         currentUrl = it
-                        if (url.contains(DISCORD_LOGIN_URL)) {
+                        // KMK -->
+                        val parsedUri = it.toUri()
+                        if (parsedUri.scheme.equals("https", ignoreCase = true) &&
+                            parsedUri.host.equals("discord.com", ignoreCase = true) &&
+                            parsedUri.path?.startsWith("/login") == true
+                        ) {
+                            // KMK <--
                             view.evaluateJavascript(
                                 """localStorage.clear()""",
                                 null,
