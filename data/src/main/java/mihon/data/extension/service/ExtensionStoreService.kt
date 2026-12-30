@@ -17,10 +17,16 @@ import mihon.domain.extension.model.ChangedExtensionStore
 import mihon.domain.extension.model.ExtensionStore
 import mihon.domain.extension.model.ExtensionStoreChangedException
 import mihon.domain.extension.model.NO_SIGNING_KEY
+import mihon.domain.extension.model.isValidSigningKey
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okio.Buffer
 import okio.BufferedSource
+import okio.ForwardingSource
+import okio.Source
 import okio.buffer
 import okio.gzip
 import tachiyomi.core.common.util.system.logcat
+import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 
 class ExtensionStoreService(
@@ -28,12 +34,27 @@ class ExtensionStoreService(
     private val json: Json,
     private val protoBuf: ProtoBuf,
 ) {
-    suspend fun fetch(indexUrl: String): Result<ExtensionStore> {
+    suspend fun fetch(indexUrl: String): Result<ExtensionStore> =
+        // KMK -->
+        fetchInternal(indexUrl = indexUrl, visited = emptySet(), depth = 0)
+
+    private suspend fun fetchInternal(
+        indexUrl: String,
+        visited: Set<String>,
+        depth: Int,
+    ): Result<ExtensionStore> {
         var updatedIndexUrl: String = indexUrl
         return try {
-            // KMK -->
-            val store = network.client.newCall(GET(updatedIndexUrl)).awaitSuccess().use { response ->
-                val source = response.body.source().decompressIfGzipped()
+            if (depth > MAX_INDEX_REDIRECT_DEPTH) {
+                throw IllegalArgumentException("Too many extension store index redirects")
+            }
+            if (updatedIndexUrl in visited) {
+                throw IllegalArgumentException("Circular extension store index redirect")
+            }
+            val parsedIndexUrl = requireHttpsUrl(updatedIndexUrl)
+            val nextVisited = visited + updatedIndexUrl
+            val store = network.client.newCall(GET(parsedIndexUrl.toString())).awaitSuccess().use { response ->
+                val source = response.body.source().decompressIfGzipped().bounded()
                 // KMK <--
                 val networkStore = when (source.peek().readByte()) {
                     // "[..."
@@ -42,9 +63,12 @@ class ExtensionStoreService(
                             throw IllegalArgumentException("Provided legacy store url is not valid")
                         }
                         updatedIndexUrl = indexUrl.replace("/index.min.json", "/repo.json")
-                        network.client.newCall(GET(updatedIndexUrl)).awaitSuccess().use {
-                            json.decodeFromBufferedSource<NetworkLegacyExtensionRepo>(it.body.source())
+                        // KMK -->
+                        val legacyRepoUrl = requireHttpsUrl(updatedIndexUrl)
+                        network.client.newCall(GET(legacyRepoUrl.toString())).awaitSuccess().use {
+                            json.decodeFromBufferedSource<NetworkLegacyExtensionRepo>(it.body.source().bounded())
                         }
+                        // KMK <--
                     }
                     // "{..."
                     0x7B.toByte() -> try {
@@ -59,11 +83,21 @@ class ExtensionStoreService(
                 }
 
                 if (networkStore is NetworkLegacyExtensionRepo && networkStore.indexV2 != null) {
-                    return fetch(networkStore.indexV2)
+                    // KMK -->
+                    return fetchInternal(networkStore.indexV2, nextVisited, depth + 1)
+                    // KMK <--
                 }
 
                 networkStore.toExtensionStore(updatedIndexUrl)
             }
+            // KMK -->
+            if (!isValidSigningKey(store.signingKey)) {
+                throw IllegalArgumentException("Extension store returned an invalid signing key")
+            }
+            if (store.extensionListUrl != null) {
+                requireHttpsUrl(store.extensionListUrl!!)
+            }
+            // KMK <--
             Result.success(store)
         } catch (e: CancellationException) {
             throw e
@@ -79,8 +113,9 @@ class ExtensionStoreService(
         return try {
             val extensions = if (store.extensionListUrl != null) {
                 // KMK -->
-                network.client.newCall(GET(store.extensionListUrl!!)).awaitSuccess().use { response ->
-                    val source = response.body.source().decompressIfGzipped()
+                val listUrl = requireHttpsUrl(store.extensionListUrl!!)
+                network.client.newCall(GET(listUrl.toString())).awaitSuccess().use { response ->
+                    val source = response.body.source().decompressIfGzipped().bounded()
                     // KMK <--
                     when (source.peek().readByte()) {
                         // "{..."
@@ -93,8 +128,9 @@ class ExtensionStoreService(
                 }
             } else if (!store.isLegacy) {
                 // KMK -->
-                network.client.newCall(GET(store.indexUrl)).awaitSuccess().use { response ->
-                    val source = response.body.source().decompressIfGzipped()
+                val storeUrl = requireHttpsUrl(store.indexUrl)
+                network.client.newCall(GET(storeUrl.toString())).awaitSuccess().use { response ->
+                    val source = response.body.source().decompressIfGzipped().bounded()
                     // KMK <--
                     when (source.peek().readByte()) {
                         // "{..."
@@ -106,6 +142,9 @@ class ExtensionStoreService(
                         // them if the index is still signed by that key. Otherwise the URL serves another
                         // store now, and a refresh of the store decides what to do with it.
                         .also { fetched ->
+                            if (!isValidSigningKey(fetched.signingKey)) {
+                                throw IllegalArgumentException("Extension store returned an invalid signing key")
+                            }
                             if (store.signingKey != NO_SIGNING_KEY && fetched.signingKey != store.signingKey) {
                                 throw ExtensionStoreChangedException(
                                     ChangedExtensionStore(store, servedName = fetched.name),
@@ -119,8 +158,9 @@ class ExtensionStoreService(
             } else {
                 val storeBaseUrl = store.indexUrl.removeSuffix("/repo.json")
                 // KMK -->
-                network.client.newCall(GET("$storeBaseUrl/index.min.json")).awaitSuccess().use { response ->
-                    val source = response.body.source()
+                val legacyIndexUrl = requireHttpsUrl("$storeBaseUrl/index.min.json")
+                network.client.newCall(GET(legacyIndexUrl.toString())).awaitSuccess().use { response ->
+                    val source = response.body.source().decompressIfGzipped().bounded()
                     // KMK <--
                     json.decodeFromBufferedSource<List<NetworkLegacyExtension>>(source)
                         .map { it.toAvailableExtension(store, storeBaseUrl) }
@@ -145,4 +185,31 @@ class ExtensionStoreService(
 
         return if (isGzip) gzip().buffer() else this
     }
+
+    // KMK -->
+    private fun requireHttpsUrl(url: String) =
+        url.toHttpUrlOrNull()?.takeIf { it.isHttps }
+            ?: throw IllegalArgumentException("Extension store URL must use HTTPS")
+
+    private fun Source.bounded(maxBytes: Long = MAX_STORE_RESPONSE_BYTES): BufferedSource {
+        var totalRead = 0L
+        return object : ForwardingSource(this) {
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                val read = super.read(sink, byteCount)
+                if (read > 0L) {
+                    totalRead += read
+                    if (totalRead > maxBytes) {
+                        throw IOException("Extension store response exceeded $maxBytes bytes")
+                    }
+                }
+                return read
+            }
+        }.buffer()
+    }
+
+    private companion object {
+        const val MAX_INDEX_REDIRECT_DEPTH = 2
+        const val MAX_STORE_RESPONSE_BYTES = 20L * 1024L * 1024L
+    }
+    // KMK <--
 }

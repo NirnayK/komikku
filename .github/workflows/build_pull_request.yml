@@ -33,6 +33,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Dependency Review
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
@@ -110,16 +111,19 @@ jobs:
 
       - name: Rename apk
         id: current_commit
+        env:
+          GITHUB_REF_VAL: ${{ github.ref }}
+          SIGNED_TRAIL: ${{ steps.signed_filename.outputs.SIGNED_TRAIL }}
         run: |
           set -e
-          echo "The git ref is: ${{ github.ref }}"
-          version_tag=p$(echo ${{ github.ref }} | cut -d '/' -f 3)
+          echo "The git ref is: ${GITHUB_REF_VAL}"
+          version_tag="p$(echo "${GITHUB_REF_VAL}" | cut -d '/' -f 3)"
           commit_count=$(git rev-list --count HEAD)
           echo "VERSION_TAG=$version_tag"
-          echo "VERSION_TAG=$version_tag" >> $GITHUB_OUTPUT
+          echo "VERSION_TAG=$version_tag" >> "$GITHUB_OUTPUT"
           echo "COMMIT_COUNT=$commit_count"
-          echo "COMMIT_COUNT=$commit_count" >> $GITHUB_OUTPUT
-          mv app/build/outputs/apk/preview/app-universal-preview${{ steps.signed_filename.outputs.SIGNED_TRAIL }}.apk Komikku-$version_tag-r$commit_count.apk
+          echo "COMMIT_COUNT=$commit_count" >> "$GITHUB_OUTPUT"
+          mv "app/build/outputs/apk/preview/app-universal-preview${SIGNED_TRAIL}.apk" "Komikku-${version_tag}-r${commit_count}.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

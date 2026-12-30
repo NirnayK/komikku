@@ -38,7 +38,11 @@ class PackageInstallerInstaller(private val service: Service) : Installer(servic
                             // Doesn't actually needed as the receiver is actually not exported
                             // But the warnings can't be suppressed without this
                             IntentSanitizer.Builder()
-                                .allowAction(this.action!!)
+                                // KMK -->
+                                .apply {
+                                    this@run.action?.let { allowAction(it) }
+                                }
+                                // KMK <--
                                 .allowExtra(PackageInstaller.EXTRA_SESSION_ID) { id -> id == activeSession?.second }
                                 .allowAnyComponent()
                                 .allowPackage {

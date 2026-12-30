@@ -56,8 +56,10 @@ class MdUtil {
         private const val scanlatorSeparator = " & "
 
         val markdownLinksRegex = "\\[([^]]+)]\\(([^)]+)\\)".toRegex()
-        val markdownItalicBoldRegex = "\\*+\\s*([^*]*)\\s*\\*+".toRegex()
-        val markdownItalicRegex = "_+\\s*([^_]*)\\s*_+".toRegex()
+        // KMK -->
+        val markdownItalicBoldRegex = "\\*+([^*]+)\\*+".toRegex()
+        val markdownItalicRegex = "_+([^_]+)_+".toRegex()
+        // KMK <--
 
         fun buildMangaUrl(mangaUuid: String): String {
             return "/manga/$mangaUuid"
@@ -72,8 +74,10 @@ class MdUtil {
             return Parser.unescapeEntities(string, false)
                 .substringBefore("\n---")
                 .replace(markdownLinksRegex, "$1")
-                .replace(markdownItalicBoldRegex, "$1")
-                .replace(markdownItalicRegex, "$1")
+                // KMK -->
+                .replace(markdownItalicBoldRegex) { it.groupValues[1].trim() }
+                .replace(markdownItalicRegex) { it.groupValues[1].trim() }
+                // KMK <--
                 .trim()
         }
 

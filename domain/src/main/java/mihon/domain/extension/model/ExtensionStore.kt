@@ -28,6 +28,12 @@ const val ANIKKU_SIGNATURE = "a5e2027162d4b7294d54fd069af923eee4078cc097765d3a0d
 /** Signing key of a store migrated from the old repo preference, until its first refresh fills in the real one. */
 const val NO_SIGNING_KEY = "NO_SIGNING_KEY"
 
+private val SIGNING_KEY_HEX_REGEX = Regex("^[0-9a-fA-F]{64}$")
+
+/** Whether [signingKey] is a valid SHA-256 hex fingerprint (and not the internal [NO_SIGNING_KEY] sentinel). */
+fun isValidSigningKey(signingKey: String): Boolean =
+    signingKey != NO_SIGNING_KEY && SIGNING_KEY_HEX_REGEX.matches(signingKey)
+
 /** Short name shown next to extensions, e.g. "@KEI". */
 val ExtensionStore.label: String
     get() = badgeLabel.ifBlank { name }

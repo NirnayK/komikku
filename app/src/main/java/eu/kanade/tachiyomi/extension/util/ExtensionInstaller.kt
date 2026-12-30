@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.extension.installer.Installer
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.util.lang.Hash
 import eu.kanade.tachiyomi.util.storage.getUriCompat
 import eu.kanade.tachiyomi.util.system.isPackageInstalled
 import eu.kanade.tachiyomi.util.system.toast
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
 import logcat.LogPriority
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import tachiyomi.core.common.i18n.stringResource
@@ -71,10 +73,23 @@ internal class ExtensionInstaller(
         activeSteps[downloadId] = step
 
         val job = scope.launch {
-            val tmpFile = File(context.cacheDir, "extension_$pkgName.apk")
+            // KMK -->
+            val safeFileKey = Hash.sha256("${extension.pkgName}:${extension.signatureHash}")
+            val cacheRoot = context.cacheDir.canonicalFile
+            val tmpFile = File(cacheRoot, "extension_$safeFileKey.apk")
+            // KMK <--
             try {
+                // KMK -->
+                if (!tmpFile.canonicalFile.toPath().startsWith(cacheRoot.toPath())) {
+                    throw SecurityException("Refusing staging path outside cacheDir")
+                }
+                val parsedUrl = url.toHttpUrlOrNull()
+                if (parsedUrl == null || !parsedUrl.isHttps) {
+                    throw SecurityException("Refusing non-HTTPS extension APK URL")
+                }
+                // KMK <--
                 step.value = InstallStep.Downloading
-                val request = Request.Builder().url(url).build()
+                val request = Request.Builder().url(/* KMK --> */ parsedUrl /* KMK <-- */).build()
                 httpClient.newCall(request).execute()
                     // KMK -->
                     .use { response ->
@@ -102,6 +117,22 @@ internal class ExtensionInstaller(
                             context.stringResource(KMR.strings.ext_update_signature_mismatch, extension.name),
                             Toast.LENGTH_LONG,
                         )
+                    }
+                    step.value = InstallStep.Error
+                    tmpFile.delete()
+                    return@launch
+                }
+                if (
+                    !ExtensionLoader.isValidExtensionArchive(
+                        context = context,
+                        file = tmpFile,
+                        expectedPkgName = extension.pkgName,
+                        expectedVersionCode = extension.versionCode,
+                        expectedSignatureHash = extension.signatureHash,
+                    )
+                ) {
+                    logcat(LogPriority.ERROR) {
+                        "Downloaded APK for ${extension.pkgName} failed identity/signature verification"
                     }
                     step.value = InstallStep.Error
                     tmpFile.delete()

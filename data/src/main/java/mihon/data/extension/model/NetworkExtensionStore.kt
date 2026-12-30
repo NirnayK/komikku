@@ -7,6 +7,7 @@ import kotlinx.serialization.protobuf.ProtoNumber
 import mihon.data.extension.model.NetworkExtensionStore.ContentWarning
 import mihon.data.extension.model.NetworkExtensionStore.ExtensionList
 import mihon.domain.extension.model.ExtensionStore
+import mihon.domain.extension.model.isValidSigningKey
 import eu.kanade.tachiyomi.extension.model.Extension as TachiyomiExtension
 
 @SuppressLint("UnsafeOptInUsageError")
@@ -77,6 +78,11 @@ data class NetworkExtensionStore(
     }
 
     override fun toExtensionStore(indexUrl: String): ExtensionStore {
+        // KMK -->
+        require(isValidSigningKey(signingKey)) {
+            "Extension store returned an invalid signing key"
+        }
+        // KMK <--
         return ExtensionStore(
             indexUrl = indexUrl,
             name = name,
