@@ -108,9 +108,13 @@ jobs:
         env:
           TAG_NAME: ${{ steps.prepare_env.outputs.TAG_NAME }}
         run: |
-          git tag "${TAG_NAME}"
-          git push origin "${TAG_NAME}"
-          echo "New tag created: ${TAG_NAME}"
+          if git rev-parse -q --verify "refs/tags/${TAG_NAME}" >/dev/null; then
+            echo "Tag already exists: ${TAG_NAME}"
+          else
+            git tag "${TAG_NAME}"
+            git push origin "${TAG_NAME}"
+            echo "New tag created: ${TAG_NAME}"
+          fi
 
       - name: Commit logs
         id: commit_logs
@@ -121,10 +125,12 @@ jobs:
           DELIMITER="EOF_$(openssl rand -hex 16)"
           {
             echo "COMMIT_LOGS<<${DELIMITER}"
-            curl -sfSL -H "Accept: application/vnd.github.v3+json" \
-              "https://api.github.com/repos/komikku-app/komikku/compare/${PREV_RELEASE_SHA}...${CURRENT_SHA}" \
-              | jq '[.commits[]|{message:(.commit.message | split("\n")), username:.author.login}]' \
-              | jq -r '.[]|"- \(.message | first) (@\(.username))"'
+            if [ -n "${PREV_RELEASE_SHA}" ]; then
+              curl -sfSL -H "Accept: application/vnd.github.v3+json" \
+                "https://api.github.com/repos/${GITHUB_REPOSITORY}/compare/${PREV_RELEASE_SHA}...${CURRENT_SHA}" \
+                | jq '[.commits[]|{message:(.commit.message | split("\n")), username:(.author.login // "unknown")}]' \
+                | jq -r '.[]|"- \(.message | first) (@\(.username))"' || true
+            fi
             echo "${DELIMITER}"
           } >> "$GITHUB_OUTPUT"
 
@@ -145,7 +151,19 @@ jobs:
           java-version-file: .github/.java-version
           distribution: temurin
 
+      - name: Check optional secrets
+        id: secrets_check
+        env:
+          HAS_GOOGLE_SERVICES: ${{ secrets.GOOGLE_SERVICES_JSON != '' }}
+          HAS_CLIENT_SECRETS: ${{ secrets.GOOGLE_CLIENT_SECRETS_JSON != '' }}
+        run: |
+          {
+            echo "has_google_services=${HAS_GOOGLE_SERVICES}"
+            echo "has_client_secrets=${HAS_CLIENT_SECRETS}"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Write google-services.json
+        if: steps.secrets_check.outputs.has_google_services == 'true'
         uses: DamianReeves/write-file-action@6929a9a6d1807689191dcc8bbe62b54d70a32b42 # v1.3
         with:
           path: app/google-services.json
@@ -153,6 +171,7 @@ jobs:
           write-mode: overwrite
 
       - name: Write client_secrets.json
+        if: steps.secrets_check.outputs.has_client_secrets == 'true'
         uses: DamianReeves/write-file-action@6929a9a6d1807689191dcc8bbe62b54d70a32b42 # v1.3
         with:
           path: app/src/main/assets/client_secrets.json
@@ -166,7 +185,12 @@ jobs:
         run: ./gradlew spotlessCheck
 
       - name: Build app
+        if: steps.secrets_check.outputs.has_google_services == 'true'
         run: ./gradlew assemblePreview -Pinclude-telemetry -Penable-updater
+
+      - name: Build app (no telemetry secrets)
+        if: steps.secrets_check.outputs.has_google_services != 'true'
+        run: ./gradlew assemblePreview
 
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest
@@ -176,7 +200,7 @@ jobs:
         with:
           name: komikku
           path: app/build/outputs/apk/preview/*.apk
-          retention-days: 1
+          retention-days: 7
 
   release-app:
     runs-on: 'ubuntu-24.04'
@@ -193,7 +217,15 @@ jobs:
           name: komikku
           path: app/build/outputs/apk/preview
 
+      - name: Check optional signing secrets
+        id: signing_check
+        env:
+          HAS_SIGNING: ${{ secrets.SIGNING_KEY != '' && secrets.ALIAS != '' && secrets.KEY_STORE_PASSWORD != '' && secrets.KEY_PASSWORD != '' }}
+        run: |
+          echo "has_signing=${HAS_SIGNING}" >> "$GITHUB_OUTPUT"
+
       - name: Sign APK
+        if: steps.signing_check.outputs.has_signing == 'true'
         uses: r0adkll/sign-android-release@f30bdd30588842ac76044ecdbd4b6d0e3e813478
         with:
           releaseDirectory: app/build/outputs/apk/preview
@@ -209,14 +241,19 @@ jobs:
         env:
           ARTIFACTS_PREFIX: ${{ needs.prepare-build.outputs.ARTIFACTS_PREFIX }}
           TAG_NAME: ${{ needs.prepare-build.outputs.TAG_NAME }}
+          HAS_SIGNING: ${{ steps.signing_check.outputs.has_signing }}
         run: |
           set -e
+          signed_trail=""
+          if [ "${HAS_SIGNING}" = "true" ]; then
+            signed_trail="-signed"
+          fi
 
-          mv "app/build/outputs/apk/${ARTIFACTS_PREFIX}-universal-preview-signed.apk" "Komikku-${TAG_NAME}.apk"
-          mv "app/build/outputs/apk/${ARTIFACTS_PREFIX}-arm64-v8a-preview-signed.apk" "Komikku-arm64-v8a-${TAG_NAME}.apk"
-          mv "app/build/outputs/apk/${ARTIFACTS_PREFIX}-armeabi-v7a-preview-signed.apk" "Komikku-armeabi-v7a-${TAG_NAME}.apk"
-          mv "app/build/outputs/apk/${ARTIFACTS_PREFIX}-x86-preview-signed.apk" "Komikku-x86-${TAG_NAME}.apk"
-          mv "app/build/outputs/apk/${ARTIFACTS_PREFIX}-x86_64-preview-signed.apk" "Komikku-x86_64-${TAG_NAME}.apk"
+          mv "app/build/outputs/apk/${ARTIFACTS_PREFIX}-universal-preview${signed_trail}.apk" "Komikku-${TAG_NAME}.apk"
+          mv "app/build/outputs/apk/${ARTIFACTS_PREFIX}-arm64-v8a-preview${signed_trail}.apk" "Komikku-arm64-v8a-${TAG_NAME}.apk"
+          mv "app/build/outputs/apk/${ARTIFACTS_PREFIX}-armeabi-v7a-preview${signed_trail}.apk" "Komikku-armeabi-v7a-${TAG_NAME}.apk"
+          mv "app/build/outputs/apk/${ARTIFACTS_PREFIX}-x86-preview${signed_trail}.apk" "Komikku-x86-${TAG_NAME}.apk"
+          mv "app/build/outputs/apk/${ARTIFACTS_PREFIX}-x86_64-preview${signed_trail}.apk" "Komikku-x86_64-${TAG_NAME}.apk"
 
       - name: Create release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
@@ -224,7 +261,7 @@ jobs:
           tag_name: ${{ needs.prepare-build.outputs.TAG_NAME }}
           name: Komikku Preview ${{ needs.prepare-build.outputs.TAG_NAME }} (${{ needs.prepare-build.outputs.VERSION_TAG }})
           body: |
-            [![GitHub downloads](https://img.shields.io/github/downloads/komikku-app/komikku/${{ needs.prepare-build.outputs.TAG_NAME }}/total?label=Downloaded&labelColor=27303D&color=0D1117&logo=github&logoColor=FFFFFF&style=flat)](https://github.com/komikku-app/komikku/releases/${{ needs.prepare-build.outputs.TAG_NAME }})
+            [![GitHub downloads](https://img.shields.io/github/downloads/${{ github.repository }}/${{ needs.prepare-build.outputs.TAG_NAME }}/total?label=Downloaded&labelColor=27303D&color=0D1117&logo=github&logoColor=FFFFFF&style=flat)](https://github.com/${{ github.repository }}/releases/${{ needs.prepare-build.outputs.TAG_NAME }})
             #### What's Changed
             ##### New
 
@@ -234,7 +271,7 @@ jobs:
 
             ${{ needs.prepare-build.outputs.COMMIT_LOGS }}
 
-            **Full Changelog**: [komikku-app/komikku@${{ needs.prepare-build.outputs.PREV_TAG_NAME }}...${{ needs.prepare-build.outputs.TAG_NAME }}](https://github.com/komikku-app/komikku/compare/${{ needs.prepare-build.outputs.PREV_TAG_NAME }}...${{ needs.prepare-build.outputs.TAG_NAME }})
+            **Full Changelog**: [${{ github.repository }}@${{ needs.prepare-build.outputs.PREV_TAG_NAME }}...${{ needs.prepare-build.outputs.TAG_NAME }}](https://github.com/${{ github.repository }}/compare/${{ needs.prepare-build.outputs.PREV_TAG_NAME }}...${{ needs.prepare-build.outputs.TAG_NAME }})
 
             <!-->
             > [!TIP]
